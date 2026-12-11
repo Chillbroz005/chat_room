@@ -257,3 +257,219 @@ test('runtime: assigned usernames cannot be reused until the room expires, and r
   assert.equal(creatorAsAdminRes.status, 200);
   assert.equal((await creatorAsAdminRes.json()).member.role, 'admin');
 });
+
+
+test('runtime: fixes 1,3,4,6,8,9,10 (blocked admin, mute bypass, password length, cross-browser account, duplicate room rename, retired usernames)', { skip: !DatabaseSync }, async () => {
+  const DB = createTestDb();
+  const env = { SESSION_SECRET: secret, DB };
+
+  // Sign up Alice & create two rooms
+  const aliceSignup = await onRequest({
+    request: new Request('https://example.test/api/account/signup', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ username: 'AliceOne', email: 'alice1@example.com', password: 'password123', avatar: '🐺' })
+    }),
+    env
+  });
+  const aliceCookieA = cookieHeader(aliceSignup);
+
+  const r1 = await (await onRequest({
+    request: new Request('https://example.test/api/rooms', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', Cookie: aliceCookieA },
+      body: JSON.stringify({ name: 'Alpha Room', password: 'roompass123', expiresMinutes: 60 })
+    }),
+    env
+  })).json();
+
+  const r2 = await (await onRequest({
+    request: new Request('https://example.test/api/rooms', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', Cookie: aliceCookieA },
+      body: JSON.stringify({ name: 'Beta Room', expiresMinutes: 60 })
+    }),
+    env
+  })).json();
+
+  // #9: Renaming Beta Room to Alpha Room must fail with 409
+  const dupRenameRes = await onRequest({
+    request: new Request(`https://example.test/api/rooms/${r2.room.id}/settings`, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json', Cookie: aliceCookieA },
+      body: JSON.stringify({ name: 'alpha room', expiresMinutes: 60 })
+    }),
+    env
+  });
+  assert.equal(dupRenameRes.status, 409);
+
+  // #4: Updating password to < 8 chars must fail with 400
+  const shortPassRes = await onRequest({
+    request: new Request(`https://example.test/api/rooms/${r1.room.id}/password`, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json', Cookie: aliceCookieA },
+      body: JSON.stringify({ password: '12345' })
+    }),
+    env
+  });
+  assert.equal(shortPassRes.status, 400);
+
+  // Alice sends a message from Browser A
+  await onRequest({
+    request: new Request(`https://example.test/api/rooms/${r1.room.id}/messages`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', Cookie: aliceCookieA },
+      body: JSON.stringify({ text: 'Hello from Browser A', kind: 'text' })
+    }),
+    env
+  });
+
+  // #8 & #6: Alice logs in on Browser B and joins her own password room WITHOUT password -> ADMIN, no duplicate member, can edit Browser A's message
+  const aliceLoginB = await onRequest({
+    request: new Request('https://example.test/api/account/login', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ username: 'AliceOne', password: 'password123' })
+    }),
+    env
+  });
+  const aliceCookieB = cookieHeader(aliceLoginB);
+
+  const joinBRes = await onRequest({
+    request: new Request(`https://example.test/api/rooms/${r1.room.id}/join`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', Cookie: aliceCookieB },
+      body: JSON.stringify({})
+    }),
+    env
+  });
+  assert.equal(joinBRes.status, 200);
+  assert.equal((await joinBRes.json()).member.role, 'admin');
+
+  const roomStateB = await (await onRequest({
+    request: new Request(`https://example.test/api/rooms/${r1.room.id}` , { headers: { Cookie: aliceCookieB } }),
+    env
+  })).json();
+  assert.equal(roomStateB.members.length, 1, 'no duplicate member row for same account');
+  const msgFromA = roomStateB.messages.find(m => m.text === 'Hello from Browser A');
+  assert.ok(msgFromA?.isMine, 'message from Browser A is marked isMine on Browser B');
+
+  const editFromB = await onRequest({
+    request: new Request(`https://example.test/api/rooms/${r1.room.id}/messages/${msgFromA.id}`, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json', Cookie: aliceCookieB },
+      body: JSON.stringify({ text: 'Edited from Browser B' })
+    }),
+    env
+  });
+  assert.equal(editFromB.status, 200);
+
+  // Guest Bob joins open room r2 with custom name "CustomBob", renames to "NewBob" -> old "CustomBob" stays retired (#10)
+  const bobJoin = await onRequest({
+    request: new Request(`https://example.test/api/rooms/${r2.room.id}/join`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ anonymous: false, displayName: 'CustomBob' })
+    }),
+    env
+  });
+  assert.equal(bobJoin.status, 200);
+  const bobCookie = cookieHeader(bobJoin);
+  const bobId = bobJoin.headers.get('X-Husky-Visitor-Id');
+
+  await onRequest({
+    request: new Request(`https://example.test/api/rooms/${r2.room.id}/messages`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', Cookie: bobCookie },
+      body: JSON.stringify({ text: 'Bob msg', kind: 'text' })
+    }),
+    env
+  });
+  const r2State = await (await onRequest({
+    request: new Request(`https://example.test/api/rooms/${r2.room.id}`, { headers: { Cookie: bobCookie } }),
+    env
+  })).json();
+  const bobMsgId = r2State.messages.find(m => m.text === 'Bob msg').id;
+
+  const bobRename = await onRequest({
+    request: new Request(`https://example.test/api/rooms/${r2.room.id}/username`, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json', Cookie: bobCookie },
+      body: JSON.stringify({ displayName: 'NewBob' })
+    }),
+    env
+  });
+  assert.equal(bobRename.status, 200);
+
+  // Guest Charlie cannot reuse retired "CustomBob"
+  const charlieJoin = await onRequest({
+    request: new Request(`https://example.test/api/rooms/${r2.room.id}/join`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ anonymous: false, displayName: 'CustomBob' })
+    }),
+    env
+  });
+  assert.equal(charlieJoin.status, 409);
+
+  // #3: Mute Bob -> edit, react, and rename must all be blocked with 403
+  await onRequest({
+    request: new Request(`https://example.test/api/rooms/${r2.room.id}/mute`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', Cookie: aliceCookieA },
+      body: JSON.stringify({ targetId: bobId })
+    }),
+    env
+  });
+  assert.equal((await onRequest({
+    request: new Request(`https://example.test/api/rooms/${r2.room.id}/messages/${bobMsgId}`, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json', Cookie: bobCookie },
+      body: JSON.stringify({ text: 'Bypass!' })
+    }),
+    env
+  })).status, 403);
+  assert.equal((await onRequest({
+    request: new Request(`https://example.test/api/rooms/${r2.room.id}/messages/${bobMsgId}/reactions`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', Cookie: bobCookie },
+      body: JSON.stringify({ emoji: '👍' })
+    }),
+    env
+  })).status, 403);
+  assert.equal((await onRequest({
+    request: new Request(`https://example.test/api/rooms/${r2.room.id}/username`, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json', Cookie: bobCookie },
+      body: JSON.stringify({ displayName: 'MutedRename' })
+    }),
+    env
+  })).status, 403);
+
+  // #1: Promote Bob to admin, then block Bob -> Bob's admin key must be invalidated
+  const promo = await (await onRequest({
+    request: new Request(`https://example.test/api/rooms/${r2.room.id}/admins`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', Cookie: aliceCookieA },
+      body: JSON.stringify({ targetId: bobId })
+    }),
+    env
+  })).json();
+  await onRequest({
+    request: new Request(`https://example.test/api/rooms/${r2.room.id}/block`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', Cookie: aliceCookieA },
+      body: JSON.stringify({ targetId: bobId })
+    }),
+    env
+  });
+  const blockedAdminAction = await onRequest({
+    request: new Request(`https://example.test/api/rooms/${r2.room.id}/settings`, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json', Cookie: bobCookie, 'X-Admin-Key': promo.adminKey },
+      body: JSON.stringify({ name: 'Hijacked', expiresMinutes: 60 })
+    }),
+    env
+  });
+  assert.equal(blockedAdminAction.status, 403);
+});
