@@ -1,8 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
-import { DatabaseSync } from 'node:sqlite';
 import { onRequest } from '../functions/api/[[path]].js';
+
+let DatabaseSync = null;
+try {
+  ({ DatabaseSync } = await import('node:sqlite'));
+} catch {
+  // Node < 22.5 (e.g. Node 20 in CI) does not include node:sqlite
+}
 
 const secret = 'test-only-session-secret-at-least-32-characters';
 
@@ -88,7 +94,7 @@ function cookieHeader(res) {
   return raw.split(';')[0];
 }
 
-test('runtime: assigned usernames cannot be reused until the room expires, and room password never grants admin', async () => {
+test('runtime: assigned usernames cannot be reused until the room expires, and room password never grants admin', { skip: !DatabaseSync }, async () => {
   const DB = createTestDb();
   const env = { SESSION_SECRET: secret, DB };
 
