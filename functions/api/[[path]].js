@@ -8,7 +8,7 @@ async function digest(s){const d=await crypto.subtle.digest('SHA-256',new TextEn
 async function passwordHash(password,salt){const material=await crypto.subtle.importKey('raw',new TextEncoder().encode(password),'PBKDF2',false,['deriveBits']);const bits=await crypto.subtle.deriveBits({name:'PBKDF2',salt:new TextEncoder().encode(salt),iterations:10000,hash:'SHA-256'},material,256);return [...new Uint8Array(bits)].map(x=>x.toString(16).padStart(2,'0')).join('')}
 async function accountPasswordHash(password,salt){const material=await crypto.subtle.importKey('raw',new TextEncoder().encode(password),'PBKDF2',false,['deriveBits']);const bits=await crypto.subtle.deriveBits({name:'PBKDF2',salt:new TextEncoder().encode(salt),iterations:100000,hash:'SHA-256'},material,256);return [...new Uint8Array(bits)].map(x=>x.toString(16).padStart(2,'0')).join('')}
 function safeRoom(r,count=0){return {id:r.id,name:r.name,creatorName:r.creator_name,createdAt:r.created_at,expiresAt:r.expires_at,description:r.description||'',rules:r.rules||'',hasPassword:!!r.password_hash,memberCount:count}}
-async function admin(db,req,id,env){const v=visitor(req);if(!v)return false;if(isMaster(req,env))return true;if(await db.prepare('SELECT 1 FROM room_admins WHERE room_id=? AND visitor_id=?').bind(id,`__invite_guest__:${v}`).first())return false;const account=await currentAccount(db,req);if(account){const owner=await db.prepare('SELECT creator_account_id FROM rooms WHERE id=?').bind(id).first();if(owner?.creator_account_id&&owner.creator_account_id===account.id)return true}const key=req.headers.get('X-Admin-Key')||'';if(!key)return false;const row=await db.prepare('SELECT key_hash FROM room_admins WHERE room_id=? AND visitor_id=?').bind(id,v).first();return !!row&&await digest(key)===row.key_hash}
+async function admin(db,req,id,env){const v=visitor(req);if(!v)return false;if(isMaster(req,env))return true;if(await db.prepare('SELECT 1 FROM room_admins WHERE room_id=? AND visitor_id=?').bind(id,`__invite_guest__:${v}`).first())return false;if(await db.prepare('SELECT 1 FROM room_admins WHERE room_id=? AND visitor_id=?').bind(id,`__member_only__:${v}`).first())return false;const key=req.headers.get('X-Admin-Key')||'';if(key){const row=await db.prepare('SELECT key_hash FROM room_admins WHERE room_id=? AND visitor_id=?').bind(id,v).first();if(row&&await digest(key)===row.key_hash)return true}const account=await currentAccount(db,req);if(account){const owner=await db.prepare('SELECT creator_account_id FROM rooms WHERE id=?').bind(id).first();if(owner?.creator_account_id&&owner.creator_account_id===account.id)return true}return false}
 function isMaster(req,env){const expected=env.MASTER_ADMIN_CODE;const supplied=req.headers.get('X-Master-Code')||'';return !!expected&&supplied===expected}
 async function member(db,req,id){const v=visitor(req);if(!v)return null;return db.prepare('SELECT * FROM members WHERE room_id=? AND visitor_id=?').bind(id,v).first()}
 async function activity(db,id,text){await db.prepare('INSERT INTO activity(room_id,text,created_at) VALUES(?,?,?)').bind(id,text,now()).run()}
@@ -125,13 +125,29 @@ async function handleTelegramWebhook(request,env,db){
 }
 async function currentAccount(db,req){const v=visitor(req);if(!v)return null;return db.prepare('SELECT a.id,a.username,a.avatar FROM browser_accounts b JOIN accounts a ON a.id=b.account_id WHERE b.visitor_id=?').bind(v).first()}
 const accountAvatars=['🐺','🐼','🦊','🐯','🐸','🐨','🐙','🚀','🌟','🎧','👾','🐧'];
+async function isUsernameTaken(db,roomId,displayName,excludeVisitorId,accountId=null){
+ const [taken,reserved]=await Promise.all([
+  accountId
+   ?db.prepare("SELECT 1 FROM members m LEFT JOIN browser_accounts b ON b.visitor_id=m.visitor_id WHERE m.room_id=? AND m.visitor_id<>? AND COALESCE(b.account_id,'')<>? AND m.display_name=? COLLATE NOCASE LIMIT 1").bind(roomId,excludeVisitorId,accountId,displayName).first()
+   :db.prepare('SELECT 1 FROM members WHERE room_id=? AND visitor_id<>? AND display_name=? COLLATE NOCASE LIMIT 1').bind(roomId,excludeVisitorId,displayName).first(),
+  accountId
+   ?db.prepare("SELECT 1 FROM room_usernames r LEFT JOIN browser_accounts b ON b.visitor_id=r.visitor_id WHERE r.room_id=? AND r.visitor_id<>? AND COALESCE(b.account_id,'')<>? AND r.display_name=? COLLATE NOCASE LIMIT 1").bind(roomId,excludeVisitorId,accountId,displayName).first()
+   :db.prepare('SELECT 1 FROM room_usernames WHERE room_id=? AND visitor_id<>? AND display_name=? COLLATE NOCASE LIMIT 1').bind(roomId,excludeVisitorId,displayName).first()
+ ]);
+ return !!(taken||reserved);
+}
+async function reserveRoomUsername(db,roomId,visitorId,displayName){
+ const owner=await db.prepare('SELECT visitor_id FROM room_usernames WHERE room_id=? AND display_name=? COLLATE NOCASE LIMIT 1').bind(roomId,displayName).first();
+ if(owner&&owner.visitor_id!==visitorId)return;
+ await db.prepare('INSERT INTO room_usernames(room_id,display_name,visitor_id,assigned_at) VALUES(?,?,?,?) ON CONFLICT(room_id,visitor_id) DO UPDATE SET display_name=excluded.display_name,assigned_at=excluded.assigned_at').bind(roomId,displayName,visitorId,now()).run();
+}
 async function reserveAnonymousName(db,roomId,visitorId){
  const saved=await db.prepare('SELECT display_name FROM room_usernames WHERE room_id=? AND visitor_id=?').bind(roomId,visitorId).first();if(saved)return saved.display_name;
  const first=['Amber','Brisk','Calm','Clever','Cosmic','Daring','Gentle','Golden','Happy','Jolly','Lucky','Misty','Mellow','Quiet','Silver','Sunny','Swift','Velvet','Wild','Witty'];
  const second=['Badger','Comet','Dolphin','Falcon','Fox','Gecko','Heron','Koala','Lynx','Marten','Otter','Panda','Puffin','Raven','Robin','Tiger','Wombat','Yak','Finch','Husky'];
  for(let attempt=0;attempt<40;attempt++){
   const name=`${first[crypto.getRandomValues(new Uint8Array(1))[0]%first.length]} ${second[crypto.getRandomValues(new Uint8Array(1))[0]%second.length]}-${code(4)}`;
-  const taken=await db.prepare('SELECT 1 FROM room_usernames WHERE room_id=? AND display_name=? UNION ALL SELECT 1 FROM members WHERE room_id=? AND display_name=? LIMIT 1').bind(roomId,name,roomId,name).first();if(taken)continue;
+  const taken=await db.prepare('SELECT 1 FROM room_usernames WHERE room_id=? AND display_name=? COLLATE NOCASE UNION ALL SELECT 1 FROM members WHERE room_id=? AND display_name=? COLLATE NOCASE LIMIT 1').bind(roomId,name,roomId,name).first();if(taken)continue;
   await db.prepare('INSERT OR IGNORE INTO room_usernames(room_id,display_name,visitor_id,assigned_at) VALUES(?,?,?,?)').bind(roomId,name,visitorId,now()).run();
   const assigned=await db.prepare('SELECT display_name FROM room_usernames WHERE room_id=? AND visitor_id=?').bind(roomId,visitorId).first();if(assigned)return assigned.display_name;
  }
@@ -198,8 +214,8 @@ async function handleRequest({request,env}){
    if(!await consumeRateLimit(db,'room_create_ip',clientIp,10,15*60*1000))return json({error:'Too many rooms created from this network. Please wait 15 minutes and try again.'},429);
    const expires=Number(body.expiresMinutes);if(!Number.isInteger(expires)||expires<1||expires>43200)return fail('Expiry must be from 1 minute to 30 days.');
    const account=await currentAccount(db,request),roomId=code(),created=now(),name=trim(body.name,48)||`${['Cozy','Happy','Quiet','Sunny','Friendly'][Math.floor(Math.random()*5)]} ${['Corner','Club','Lounge','Room','Hideout'][Math.floor(Math.random()*5)]}`,creator=account?.username||trim(body.creatorName,24)||'Sunny Fox',adminKey=code(8),salt=code(16),pass=trim(body.password,64),pHash=pass?await passwordHash(pass,salt):null;if(pass&&pass.length<8)return fail('Room passwords must be at least 8 characters.');if(await db.prepare('SELECT 1 FROM rooms WHERE name=? COLLATE NOCASE AND expires_at>? LIMIT 1').bind(name,created).first())return fail('That room name is already taken. Choose a different name.',409);
-   await db.batch([db.prepare('INSERT INTO rooms(id,name,creator_name,creator_id,creator_account_id,created_at,expires_at,description,password_salt,password_hash) VALUES(?,?,?,?,?,?,?,?,?,?)').bind(roomId,name,creator,v,account?.id||null,created,created+expires*60000,trim(body.description,180),pass?salt:null,pHash),db.prepare('INSERT INTO room_admins(room_id,visitor_id,key_hash) VALUES(?,?,?)').bind(roomId,v,await digest(adminKey)),db.prepare('INSERT INTO members(room_id,visitor_id,display_name,joined_at,last_seen) VALUES(?,?,?,?,?)').bind(roomId,v,creator,created,created),db.prepare('INSERT INTO activity(room_id,text,created_at) VALUES(?,?,?)').bind(roomId,`${creator} created the room`,created),db.prepare("INSERT INTO messages(room_id,sender_id,display_name,kind,text,created_at) VALUES(?,?,'','event',?,?)").bind(roomId,'',`${creator} created the room`,created)]);
-   return json({room:await publicRoom(db,roomId),...(account?{}:{adminKey}),creatorName:creator},201);
+   await db.batch([db.prepare('INSERT INTO rooms(id,name,creator_name,creator_id,creator_account_id,created_at,expires_at,description,password_salt,password_hash) VALUES(?,?,?,?,?,?,?,?,?,?)').bind(roomId,name,creator,v,account?.id||null,created,created+expires*60000,trim(body.description,180),pass?salt:null,pHash),db.prepare('INSERT INTO room_admins(room_id,visitor_id,key_hash) VALUES(?,?,?)').bind(roomId,v,await digest(adminKey)),db.prepare('INSERT INTO members(room_id,visitor_id,display_name,joined_at,last_seen) VALUES(?,?,?,?,?)').bind(roomId,v,creator,created,created),db.prepare('INSERT OR IGNORE INTO room_usernames(room_id,display_name,visitor_id,assigned_at) VALUES(?,?,?,?)').bind(roomId,creator,v,created),db.prepare('INSERT INTO activity(room_id,text,created_at) VALUES(?,?,?)').bind(roomId,`${creator} created the room`,created),db.prepare("INSERT INTO messages(room_id,sender_id,display_name,kind,text,created_at) VALUES(?,?,'','event',?,?)").bind(roomId,'',`${creator} created the room`,created)]);
+   return json({room:await publicRoom(db,roomId),adminKey,creatorName:creator},201);
   }
   if(path[0]!=='rooms'||!path[1])return fail('Not found.',404);
   const id=path[1].toUpperCase(),room=await db.prepare('SELECT * FROM rooms WHERE id=? AND expires_at>?').bind(id,now()).first();if(!room)return fail('Room not found or expired.',404);
@@ -231,15 +247,12 @@ if(path.length===2&&method==='GET'){
    return json({inviteToken});
   }
   if(path.length===3&&path[2]==='username'&&method==='PATCH'){
-   const v=visitor(request),m=await member(db,request,id);if(!m)return fail('Join this room first.',403);
+   const v=visitor(request),m=await member(db,request,id),account=await currentAccount(db,request);if(!m)return fail('Join this room first.',403);
    const b=await request.json(),displayName=trim(b.displayName,24);
    if(displayName.length<2||/[\u0000-\u001f\u007f]/.test(displayName))return fail('Username must be 2–24 characters and cannot contain control characters.');
-   const [taken,reserved]=await Promise.all([
-    db.prepare('SELECT 1 FROM members WHERE room_id=? AND visitor_id<>? AND display_name=? COLLATE NOCASE LIMIT 1').bind(id,v,displayName).first(),
-    db.prepare('SELECT 1 FROM room_usernames WHERE room_id=? AND visitor_id<>? AND display_name=? COLLATE NOCASE LIMIT 1').bind(id,v,displayName).first()
-   ]);
-   if(taken||reserved)return fail('That username is already in use in this room. Choose another.',409);
+   if(await isUsernameTaken(db,id,displayName,v,account?.id||null))return fail('That username is already in use in this room. Choose another.',409);
    await db.batch([db.prepare('UPDATE members SET display_name=?,last_seen=? WHERE room_id=? AND visitor_id=?').bind(displayName,now(),id,v),db.prepare('UPDATE messages SET display_name=? WHERE room_id=? AND sender_id=?').bind(displayName,id,v)]);
+   await reserveRoomUsername(db,id,v,displayName);
    await activity(db,id,`${m.display_name} changed their username to ${displayName}`);
    return json({ok:true,displayName});
   }
@@ -248,16 +261,50 @@ if(path.length===2&&method==='GET'){
    const suppliedInvite=trim(b.inviteToken,128),inviteRow=suppliedInvite?await db.prepare('SELECT key_hash FROM room_admins WHERE room_id=? AND visitor_id=?').bind(id,'__invite_token__').first():null,inviteAuthorized=!!inviteRow&&constantTimeEqual(await digest(suppliedInvite),inviteRow.key_hash);
    if(suppliedInvite&&!inviteAuthorized)return fail('This invite link has been revoked or expired.',403);
    if(!v)return fail('Browser identity is missing.');
-   let credentialIsAdmin=false;if(!master&&!joinMaster&&credential){const adminRow=await db.prepare('SELECT key_hash FROM room_admins WHERE room_id=? AND visitor_id=?').bind(id,v).first();credentialIsAdmin=!!adminRow&&await digest(credential)===adminRow.key_hash}
+   let credentialIsAdmin=false,credentialHash='';
+   if(!master&&!joinMaster&&credential){
+    credentialHash=await digest(credential);
+    const adminRow=await db.prepare("SELECT 1 FROM room_admins WHERE room_id=? AND visitor_id!='__invite_token__' AND substr(visitor_id,1,17)!='__invite_guest__:' AND substr(visitor_id,1,16)!='__member_only__:' AND key_hash=? LIMIT 1").bind(id,credentialHash).first();
+    credentialIsAdmin=!!adminRow;
+   }
    if(joinMaster){await db.prepare('DELETE FROM members WHERE room_id=? AND visitor_id=?').bind(id,v).run();return json({room:safeRoom(room),member:{displayName:'Master Admin',role:'admin',isCreator:false,isMaster:true},masterConsole:true})}
    if(!joinMaster&&await db.prepare('SELECT 1 FROM blocked WHERE room_id=? AND visitor_id=?').bind(id,v).first())return fail('You are blocked from this room.',403);
    const existing=await member(db,request,id);
    if(!existing&&!joinMaster&&!credentialIsAdmin&&!isOwner&&!inviteAuthorized&&room.password_hash){const attemptId=await digest(request.headers.get('CF-Connecting-IP')||v),tries=await db.prepare('SELECT COUNT(*) n FROM join_attempts WHERE room_id=? AND visitor_id=? AND created_at>?').bind(id,attemptId,now()-900000).first();if((tries?.n||0)>=5)return fail('Too many password attempts. Try again in 15 minutes.',429);const h=await passwordHash(trim(b.password,64),room.password_salt);if(h!==room.password_hash){await db.prepare('INSERT INTO join_attempts(room_id,visitor_id,created_at) VALUES(?,?,?)').bind(id,attemptId,now()).run();return fail('Incorrect room or admin password.',403)}}
-   if(!existing){const anonymous=!!b.anonymous&&!room.password_hash&&!account,dn=account?.username||(anonymous?await reserveAnonymousName(db,id,v):trim(b.displayName,24)||'Friendly Guest');await db.prepare('INSERT INTO members(room_id,visitor_id,display_name,joined_at,last_seen) VALUES(?,?,?,?,?)').bind(id,v,dn,now(),now()).run();await activity(db,id,`${dn} joined the room`);await roomEvent(db,id,`${dn} joined the room`)}else await db.prepare('UPDATE members SET last_seen=? WHERE room_id=? AND visitor_id=?').bind(now(),id,v).run();
-   if(inviteAuthorized)await db.prepare('INSERT OR REPLACE INTO room_admins(room_id,visitor_id,key_hash) VALUES(?,?,?)').bind(id,`__invite_guest__:${v}`,await digest('invite-guest')).run();else await db.prepare('DELETE FROM room_admins WHERE room_id=? AND visitor_id=?').bind(id,`__invite_guest__:${v}`).run();
-   const isAdmin=!inviteAuthorized&&(await admin(db,request,id,env)||joinMaster),m=await member(db,request,id);return json({room:await publicRoom(db,id),member:{displayName:m.display_name,role:isAdmin?'admin':'member',isCreator:room.creator_id===v,isMaster:joinMaster}});
+   if(!existing){
+    const anonymous=!!b.anonymous&&!room.password_hash&&!account;
+    let dn;
+    if(anonymous){dn=await reserveAnonymousName(db,id,v)}
+    else{
+     const requested=account?.username||trim(b.displayName,24);
+     if(requested){
+      if(await isUsernameTaken(db,id,requested,v,account?.id||null))return fail('That username is already in use in this room. Choose another.',409);
+      dn=requested;
+      await reserveRoomUsername(db,id,v,dn);
+     }else{
+      dn=await reserveAnonymousName(db,id,v);
+     }
+    }
+    await db.prepare('INSERT INTO members(room_id,visitor_id,display_name,joined_at,last_seen) VALUES(?,?,?,?,?)').bind(id,v,dn,now(),now()).run();await activity(db,id,`${dn} joined the room`);await roomEvent(db,id,`${dn} joined the room`);
+   }else await db.prepare('UPDATE members SET last_seen=? WHERE room_id=? AND visitor_id=?').bind(now(),id,v).run();
+   if(inviteAuthorized){
+    await db.prepare('INSERT OR REPLACE INTO room_admins(room_id,visitor_id,key_hash) VALUES(?,?,?)').bind(id,`__invite_guest__:${v}`,await digest('invite-guest')).run();
+   }else if(credentialIsAdmin){
+    await db.batch([
+     db.prepare('DELETE FROM room_admins WHERE room_id=? AND visitor_id=?').bind(id,`__invite_guest__:${v}`),
+     db.prepare('DELETE FROM room_admins WHERE room_id=? AND visitor_id=?').bind(id,`__member_only__:${v}`),
+     db.prepare('INSERT OR REPLACE INTO room_admins(room_id,visitor_id,key_hash) VALUES(?,?,?)').bind(id,v,credentialHash)
+    ]);
+   }else{
+    await db.batch([
+     db.prepare('DELETE FROM room_admins WHERE room_id=? AND visitor_id=?').bind(id,`__invite_guest__:${v}`),
+     db.prepare('DELETE FROM room_admins WHERE room_id=? AND visitor_id=?').bind(id,v),
+     db.prepare('INSERT OR REPLACE INTO room_admins(room_id,visitor_id,key_hash) VALUES(?,?,?)').bind(id,`__member_only__:${v}`,await digest('member-only'))
+    ]);
+   }
+   const isAdmin=!inviteAuthorized&&(credentialIsAdmin||joinMaster||(await admin(db,request,id,env))),m=await member(db,request,id);return json({room:await publicRoom(db,id),member:{displayName:m.display_name,role:isAdmin?'admin':'member',isCreator:room.creator_id===v||!!account&&room.creator_account_id===account.id,isMaster:joinMaster}});
   }
-  if(path.length===3&&path[2]==='leave'&&method==='POST'){const v=visitor(request),m=await member(db,request,id);if(m){await db.prepare('DELETE FROM members WHERE room_id=? AND visitor_id=?').bind(id,v).run();await activity(db,id,`${m.display_name} left the room`);await roomEvent(db,id,`${m.display_name} left the room`)}await db.prepare('DELETE FROM room_admins WHERE room_id=? AND visitor_id=?').bind(id,`__invite_guest__:${v}`).run();return json({ok:true})}
+  if(path.length===3&&path[2]==='leave'&&method==='POST'){const v=visitor(request),m=await member(db,request,id);if(m){await db.prepare('DELETE FROM members WHERE room_id=? AND visitor_id=?').bind(id,v).run();await activity(db,id,`${m.display_name} left the room`);await roomEvent(db,id,`${m.display_name} left the room`)}await db.batch([db.prepare('DELETE FROM room_admins WHERE room_id=? AND visitor_id=?').bind(id,`__invite_guest__:${v}`),db.prepare('DELETE FROM room_admins WHERE room_id=? AND visitor_id=?').bind(id,`__member_only__:${v}`)]);return json({ok:true})}
   if(path.length===3&&path[2]==='messages'&&method==='POST'){
    const v=visitor(request),m=await member(db,request,id);if(!m)return fail('Join this room first.',403);if(await db.prepare('SELECT 1 FROM muted WHERE room_id=? AND visitor_id=?').bind(id,v).first())return fail('You are muted in this room. You can still read messages.',403);
    const clientIp=request.headers.get('CF-Connecting-IP')||v;

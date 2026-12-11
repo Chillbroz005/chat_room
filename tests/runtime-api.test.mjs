@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readdirSync, readFileSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
 import { onRequest } from '../functions/api/[[path]].js';
 
 const secret = 'test-only-session-secret-at-least-32-characters';
@@ -43,4 +45,168 @@ test('runtime: malformed session cookie is replaced with a fresh signed identity
   assert.equal(response.status, 503);
   assert.match(response.headers.get('set-cookie') || '', /__Host-husky-session=[0-9a-f-]{36}\.[0-9a-f]{64}/);
   assert.notEqual(response.headers.get('X-Husky-Visitor-Id'), 'not-a-valid-session');
+});
+
+
+function createTestDb() {
+  const sqlite = new DatabaseSync(':memory:');
+  sqlite.exec('PRAGMA foreign_keys = ON;');
+  const migrationsDir = new URL('../migrations/', import.meta.url);
+  for (const file of readdirSync(migrationsDir).filter(f => f.endsWith('.sql')).sort()) {
+    const sql = readFileSync(new URL(file, migrationsDir), 'utf8').replace(/--.*$/gm, '');
+    for (const stmt of sql.split(';').map(s => s.trim()).filter(Boolean)) {
+      try { sqlite.exec(stmt + ';'); } catch (e) { if (!/duplicate column name/i.test(String(e))) throw e; }
+    }
+  }
+  const wrap = {
+    withSession() { return wrap; },
+    prepare(sql) {
+      const stmt = sqlite.prepare(sql);
+      let bound = [];
+      const boundApi = {
+        bind(...args) { bound = args; return boundApi; },
+        async first() { return stmt.get(...bound) ?? null; },
+        async all() { return { results: stmt.all(...bound) }; },
+        async run() {
+          const info = stmt.run(...bound);
+          return { meta: { changes: Number(info.changes || 0) } };
+        }
+      };
+      return boundApi;
+    },
+    async batch(statements) {
+      const results = [];
+      for (const s of statements) results.push(await s.run());
+      return results;
+    }
+  };
+  return wrap;
+}
+
+function cookieHeader(res) {
+  const raw = res.headers.get('set-cookie') || '';
+  return raw.split(';')[0];
+}
+
+test('runtime: assigned usernames cannot be reused until the room expires, and room password never grants admin', async () => {
+  const DB = createTestDb();
+  const env = { SESSION_SECRET: secret, DB };
+
+  // 1. Creator signs up and creates a password-protected room
+  const signupRes = await onRequest({
+    request: new Request('https://example.test/api/account/signup', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ username: 'AliceHost', email: 'alice@example.com', password: 'password123', avatar: '🐺' })
+    }),
+    env
+  });
+  assert.equal(signupRes.status, 201);
+  const aliceCookie = cookieHeader(signupRes);
+
+  const createRes = await onRequest({
+    request: new Request('https://example.test/api/rooms', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', Cookie: aliceCookie },
+      body: JSON.stringify({ name: 'Secret Room', password: 'roompass123', expiresMinutes: 60 })
+    }),
+    env
+  });
+  assert.equal(createRes.status, 201);
+  const created = await createRes.json();
+  assert.ok(created.adminKey, 'creator receives adminKey even when logged in');
+  const roomId = created.room.id;
+
+  // 2. Guest B joins with the room password and a custom username "Bob"
+  const joinBobRes = await onRequest({
+    request: new Request(`https://example.test/api/rooms/${roomId}/join`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ password: 'roompass123', displayName: 'Bob' })
+    }),
+    env
+  });
+  assert.equal(joinBobRes.status, 200);
+  const bobCookie = cookieHeader(joinBobRes);
+  const bobJoin = await joinBobRes.json();
+  assert.equal(bobJoin.member.role, 'member');
+  assert.equal(bobJoin.member.displayName, 'Bob');
+
+  // Guest B renames to "Bobby", then leaves
+  const renameRes = await onRequest({
+    request: new Request(`https://example.test/api/rooms/${roomId}/username`, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json', Cookie: bobCookie },
+      body: JSON.stringify({ displayName: 'Bobby' })
+    }),
+    env
+  });
+  assert.equal(renameRes.status, 200);
+
+  const leaveBobRes = await onRequest({
+    request: new Request(`https://example.test/api/rooms/${roomId}/leave`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', Cookie: bobCookie },
+      body: '{}'
+    }),
+    env
+  });
+  assert.equal(leaveBobRes.status, 200);
+
+  // 3. Guest C cannot reuse "Bobby" (or "AliceHost") even after Bob left
+  const reuseRes = await onRequest({
+    request: new Request(`https://example.test/api/rooms/${roomId}/join`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ password: 'roompass123', displayName: 'bobby' })
+    }),
+    env
+  });
+  assert.equal(reuseRes.status, 409);
+
+  // 4. Creator logs in on Browser B with the same account and joins using the room password -> must be member, NOT admin
+  const loginBRes = await onRequest({
+    request: new Request('https://example.test/api/account/login', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ username: 'AliceHost', password: 'password123' })
+    }),
+    env
+  });
+  assert.equal(loginBRes.status, 200);
+  const browserBCookie = cookieHeader(loginBRes);
+
+  const joinRoomPassRes = await onRequest({
+    request: new Request(`https://example.test/api/rooms/${roomId}/join`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', Cookie: browserBCookie },
+      body: JSON.stringify({ password: 'roompass123' })
+    }),
+    env
+  });
+  assert.equal(joinRoomPassRes.status, 200);
+  const joinRoomPass = await joinRoomPassRes.json();
+  assert.equal(joinRoomPass.member.role, 'member');
+
+  // Leave Browser B and rejoin with the admin password -> must be admin
+  await onRequest({
+    request: new Request(`https://example.test/api/rooms/${roomId}/leave`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', Cookie: browserBCookie },
+      body: '{}'
+    }),
+    env
+  });
+
+  const joinAdminRes = await onRequest({
+    request: new Request(`https://example.test/api/rooms/${roomId}/join`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', Cookie: browserBCookie, 'X-Admin-Key': created.adminKey },
+      body: JSON.stringify({ password: created.adminKey })
+    }),
+    env
+  });
+  assert.equal(joinAdminRes.status, 200);
+  const joinAdmin = await joinAdminRes.json();
+  assert.equal(joinAdmin.member.role, 'admin');
 });
