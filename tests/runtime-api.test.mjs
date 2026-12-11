@@ -215,4 +215,45 @@ test('runtime: assigned usernames cannot be reused until the room expires, and r
   assert.equal(joinAdminRes.status, 200);
   const joinAdmin = await joinAdminRes.json();
   assert.equal(joinAdmin.member.role, 'admin');
+
+  // 5. Creator on original browser leaves, rejoins with room password -> member, then leaves and rejoins with adminKey -> admin
+  await onRequest({
+    request: new Request(`https://example.test/api/rooms/${roomId}/leave`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', Cookie: aliceCookie },
+      body: '{}'
+    }),
+    env
+  });
+
+  const creatorAsMemberRes = await onRequest({
+    request: new Request(`https://example.test/api/rooms/${roomId}/join`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', Cookie: aliceCookie },
+      body: JSON.stringify({ password: 'roompass123' })
+    }),
+    env
+  });
+  assert.equal(creatorAsMemberRes.status, 200);
+  assert.equal((await creatorAsMemberRes.json()).member.role, 'member');
+
+  await onRequest({
+    request: new Request(`https://example.test/api/rooms/${roomId}/leave`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', Cookie: aliceCookie },
+      body: '{}'
+    }),
+    env
+  });
+
+  const creatorAsAdminRes = await onRequest({
+    request: new Request(`https://example.test/api/rooms/${roomId}/join`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', Cookie: aliceCookie, 'X-Admin-Key': created.adminKey },
+      body: JSON.stringify({ password: created.adminKey })
+    }),
+    env
+  });
+  assert.equal(creatorAsAdminRes.status, 200);
+  assert.equal((await creatorAsAdminRes.json()).member.role, 'admin');
 });
