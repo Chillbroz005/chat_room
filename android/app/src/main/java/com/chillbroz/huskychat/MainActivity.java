@@ -52,7 +52,6 @@ public final class MainActivity extends Activity {
     private static final int MUTED = 0xff526681;
     private static final int PAPER = 0xfff4f7fa;
     private static final int WHITE = Color.WHITE;
-    private static final String ADULT_CONFIRMED = "adult_18_confirmed";
     private final ExecutorService requests = Executors.newSingleThreadExecutor();
     private final Handler main = new Handler(Looper.getMainLooper());
     private HuskyApi api;
@@ -90,33 +89,8 @@ public final class MainActivity extends Activity {
             getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
                 OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::navigateBack);
         }
-        if (getPreferences(MODE_PRIVATE).getBoolean(ADULT_CONFIRMED, false)) startChat();
-        else showAgeGate();
-    }
-
-    private void showAgeGate() {
-        screen("Husky Chat Room", "Select your age group to continue");
-        root.addView(button("Under 18", false, this::showAgeRestriction));
-        root.addView(button("18 or older", false, () -> {
-            getPreferences(MODE_PRIVATE).edit().putBoolean(ADULT_CONFIRMED, true).apply();
-            startChat();
-        }));
-        root.addView(button("Privacy and safety", false, this::showPolicyMenu));
-    }
-
-    private void showAgeRestriction() {
-        screen("Age requirement", "Husky Chat Room for Android is for people aged 18 or older.");
-        root.addView(button("Close", true, this::finish));
-        root.addView(button("Privacy and safety", false, this::showPolicyMenu));
-    }
-
-    private void startChat() {
-        String host = getPreferences(MODE_PRIVATE).getString("host", BuildConfig.BACKEND_URL);
-        if (host.isBlank()) showServer();
-        else {
-            screen("Husky Chat Room", "Connecting to your server");
-            connect(host);
-        }
+        getPreferences(MODE_PRIVATE).edit().remove("adult_18_confirmed").apply();
+        openHusky();
     }
 
     @Override protected void onStart() {
@@ -152,40 +126,35 @@ public final class MainActivity extends Activity {
         else if (!moveTaskToBack(false)) finish();
     }
 
-    private void showServer() {
-        screen("Connect to Husky", "Enter your chat server address");
-        EditText url = field("https://your-server.pages.dev", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI, 250);
-        if (api != null) url.setText(api.host());
-        root.addView(url);
-        root.addView(button("Connect", true, () -> connect(value(url))));
-        root.addView(button("Privacy and safety", false, this::showPolicyMenu));
-    }
-
-    private void connect(String host) {
+    private void openHusky() {
         if (busy) return;
-        final HuskyApi candidate;
         try {
-            candidate = new HuskyApi(this, host);
+            api = new HuskyApi(this, BuildConfig.BACKEND_URL);
         } catch (IllegalArgumentException error) {
-            status.setText("Enter a valid HTTPS Husky server address.");
+            screen("Husky Chat Room", "Connection unavailable");
+            showConnectionProblem("This build is missing a valid Husky server address.");
             return;
         }
-        if (status == null) screen("Husky Chat Room", "Connecting to your server");
-        run(() -> candidate.request("GET", "account", null), data -> {
+        if (!api.hasSavedSession()) {
+            showAuth(false);
+            return;
+        }
+        screen("Husky Chat Room", "Connecting to Husky");
+        run(() -> api.request("GET", "account", null), data -> {
             if (!data.has("account")) {
-                status.setText("This address did not return a Husky account response.");
-                root.addView(button("Server address", false, this::showServer));
+                showConnectionProblem("Husky could not load the account service.");
                 return;
             }
-            api = candidate;
-            getPreferences(MODE_PRIVATE).edit().putString("host", api.host()).apply();
             JSONObject account = data.optJSONObject("account");
             if (account == null) showAuth(false);
             else signedIn(account);
-        }, error -> {
-            status.setText(errorMessage(error));
-            if (root.getChildCount() <= 3) root.addView(button("Server address", false, this::showServer));
-        });
+        }, error -> showConnectionProblem(errorMessage(error)));
+    }
+
+    private void showConnectionProblem(String message) {
+        status.setText(message);
+        root.addView(button("Retry", true, this::openHusky));
+        root.addView(button("Privacy and safety", false, this::showPolicyMenu));
     }
 
     private void showAuth(boolean signup) {
@@ -227,10 +196,9 @@ public final class MainActivity extends Activity {
                 }
             }, this::showError);
         }));
-        root.addView(button(signup ? "I already have an account" : "Create an account", false, () -> {
+        root.addView(button(signup ? "I already have an account" : "Sign up", false, () -> {
             if (!busy) showAuth(!signup);
         }));
-        root.addView(button("Server address", false, () -> { if (!busy) showServer(); }));
         root.addView(button("Privacy and safety", false, this::showPolicyMenu));
     }
 
@@ -775,7 +743,7 @@ public final class MainActivity extends Activity {
 
     private String errorMessage(Exception error) {
         if (error instanceof HuskyApi.ApiException || error.getClass() == java.io.IOException.class) return error.getMessage();
-        return "Couldn’t reach Husky. Check your connection and server address.";
+        return "Couldn’t reach Husky. Check your connection and try again.";
     }
 
     private void showError(Exception error) {

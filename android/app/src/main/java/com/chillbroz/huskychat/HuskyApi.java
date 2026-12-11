@@ -51,6 +51,11 @@ final class HuskyApi {
         return host;
     }
 
+    boolean hasSavedSession() {
+        return host.equals(settings.getString("session_host", ""))
+            && settings.contains("session") && settings.contains("session_iv");
+    }
+
     JSONObject request(String method, String path, JSONObject body) throws Exception {
         HttpsURLConnection connection = (HttpsURLConnection) URI.create(host + "/api/" + path)
             .toURL().openConnection();

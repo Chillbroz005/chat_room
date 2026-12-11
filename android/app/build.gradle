@@ -5,6 +5,7 @@ plugins {
 android {
     namespace 'com.chillbroz.huskychat'
     compileSdk 36
+    def backendUrl = providers.gradleProperty('huskyBackendUrl').getOrElse('').trim() ?: 'https://chat-room-ee5.pages.dev'
 
     def uploadKey = providers.environmentVariable('HUSKY_UPLOAD_KEYSTORE').orNull
     if (uploadKey) {
@@ -23,9 +24,9 @@ android {
         applicationId 'com.chillbroz.huskychat'
         minSdk 31
         targetSdk 36
-        versionCode providers.gradleProperty('huskyVersionCode').orElse('3').get().toInteger()
-        versionName providers.gradleProperty('huskyVersionName').orElse('0.2.1').get()
-        buildConfigField 'String', 'BACKEND_URL', '"' + providers.gradleProperty('huskyBackendUrl').orElse('').get().replace('\\', '\\\\').replace('"', '\\"') + '"'
+        versionCode providers.gradleProperty('huskyVersionCode').orElse('4').get().toInteger()
+        versionName providers.gradleProperty('huskyVersionName').orElse('0.2.2').get()
+        buildConfigField 'String', 'BACKEND_URL', '"' + backendUrl.replace('\\', '\\\\').replace('"', '\\"') + '"'
     }
 
     buildFeatures {

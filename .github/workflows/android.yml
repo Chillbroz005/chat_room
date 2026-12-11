@@ -85,7 +85,6 @@ jobs:
             echo 'The release tag is outside the supported Play version code range.' >&2
             exit 1
           fi
-          : "${HUSKY_BACKEND_URL:?Set the HUSKY_BACKEND_URL repository variable}"
           : "${KEYSTORE_BASE64:?Set the upload keystore secret}"
           export HUSKY_UPLOAD_KEYSTORE
           HUSKY_UPLOAD_KEYSTORE="$(mktemp "$RUNNER_TEMP/husky-upload.XXXXXX")"
