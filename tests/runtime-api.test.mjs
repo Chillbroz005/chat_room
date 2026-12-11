@@ -473,3 +473,136 @@ test('runtime: fixes 1,3,4,6,8,9,10 (blocked admin, mute bypass, password length
   });
   assert.equal(blockedAdminAction.status, 403);
 });
+
+
+test('runtime: creator cannot be blocked/muted, open-room admin-key guessing is throttled, guest creator can delete via adminKey, mid-room login avoids collision', { skip: !DatabaseSync }, async () => {
+  const DB = createTestDb();
+  const env = { SESSION_SECRET: secret, DB };
+
+  // Guest A creates an open room
+  const createRes = await onRequest({
+    request: new Request('https://example.test/api/rooms', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'OpenGuard', creatorName: 'GuestOwner', expiresMinutes: 60 })
+    }),
+    env
+  });
+  assert.equal(createRes.status, 201);
+  const created = await createRes.json();
+  const roomId = created.room.id;
+  const ownerCookie = cookieHeader(createRes);
+  const ownerId = createRes.headers.get('X-Husky-Visitor-Id');
+
+  // Guest B joins and is promoted to admin
+  const bobJoin = await onRequest({
+    request: new Request(`https://example.test/api/rooms/${roomId}/join`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ anonymous: false, displayName: 'BobMod' })
+    }),
+    env
+  });
+  const bobCookie = cookieHeader(bobJoin);
+  const bobId = bobJoin.headers.get('X-Husky-Visitor-Id');
+
+  const promo = await (await onRequest({
+    request: new Request(`https://example.test/api/rooms/${roomId}/admins`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', Cookie: ownerCookie, 'X-Admin-Key': created.adminKey },
+      body: JSON.stringify({ targetId: bobId })
+    }),
+    env
+  })).json();
+
+  // #1: Promoted admin cannot block or mute the room creator
+  assert.equal((await onRequest({
+    request: new Request(`https://example.test/api/rooms/${roomId}/block`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', Cookie: bobCookie, 'X-Admin-Key': promo.adminKey },
+      body: JSON.stringify({ targetId: ownerId })
+    }),
+    env
+  })).status, 403);
+  assert.equal((await onRequest({
+    request: new Request(`https://example.test/api/rooms/${roomId}/mute`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', Cookie: bobCookie, 'X-Admin-Key': promo.adminKey },
+      body: JSON.stringify({ targetId: ownerId })
+    }),
+    env
+  })).status, 403);
+
+  // #2: 5 wrong X-Admin-Key guesses on open room -> 6th returns 429
+  for (let i = 0; i < 5; i++) {
+    const res = await onRequest({
+      request: new Request(`https://example.test/api/rooms/${roomId}/join`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'CF-Connecting-IP': '1.2.3.4', 'X-Admin-Key': `WRONG${i}` },
+        body: JSON.stringify({ anonymous: true })
+      }),
+      env
+    });
+    assert.equal(res.status, 403);
+  }
+  const throttled = await onRequest({
+    request: new Request(`https://example.test/api/rooms/${roomId}/join`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'CF-Connecting-IP': '1.2.3.4', 'X-Admin-Key': 'WRONG5' },
+      body: JSON.stringify({ anonymous: true })
+    }),
+    env
+  });
+  assert.equal(throttled.status, 429);
+
+  // #4: Sign up "GuestOwner" account, then a 3rd browser joins as GuestC and logs into GuestOwner -> keeps GuestC (no duplicate GuestOwner!)
+  await onRequest({
+    request: new Request('https://example.test/api/account/signup', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ username: 'GuestOwner', email: 'go@example.com', password: 'password123', avatar: '🐺' })
+    }),
+    env
+  });
+  const cJoin = await onRequest({
+    request: new Request(`https://example.test/api/rooms/${roomId}/join`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ anonymous: false, displayName: 'GuestC' })
+    }),
+    env
+  });
+  const cCookie = cookieHeader(cJoin);
+  await onRequest({
+    request: new Request('https://example.test/api/account/login', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', Cookie: cCookie },
+      body: JSON.stringify({ username: 'GuestOwner', password: 'password123' })
+    }),
+    env
+  });
+  const stateC = await (await onRequest({
+    request: new Request(`https://example.test/api/rooms/${roomId}`, { headers: { Cookie: cCookie } }),
+    env
+  })).json();
+  assert.equal(stateC.member.displayName, 'GuestC', 'mid-room login does not duplicate existing member username');
+
+  // #3: Guest creator joins from another browser using primary adminKey and can delete the room
+  const ownerBJoin = await onRequest({
+    request: new Request(`https://example.test/api/rooms/${roomId}/join`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'X-Admin-Key': created.adminKey },
+      body: JSON.stringify({ anonymous: false, displayName: 'OwnerBrowserB' })
+    }),
+    env
+  });
+  const ownerBCookie = cookieHeader(ownerBJoin);
+  const delRes = await onRequest({
+    request: new Request(`https://example.test/api/rooms/${roomId}`, {
+      method: 'DELETE',
+      headers: { Cookie: ownerBCookie, 'X-Admin-Key': created.adminKey }
+    }),
+    env
+  });
+  assert.equal(delRes.status, 200);
+});
