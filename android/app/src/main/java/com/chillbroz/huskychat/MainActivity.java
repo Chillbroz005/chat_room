@@ -71,6 +71,7 @@ public final class MainActivity extends Activity {
     private boolean refreshing;
     private boolean visible;
     private boolean destroyed;
+    private boolean showingAccountForm;
     private int viewVersion;
     private final Runnable refresh = new Runnable() {
         @Override public void run() {
@@ -123,6 +124,7 @@ public final class MainActivity extends Activity {
     private void navigateBack() {
         if (busy) return;
         if (roomId != null) showRooms();
+        else if (showingAccountForm) showAccountOptions();
         else if (!moveTaskToBack(false)) finish();
     }
 
@@ -136,7 +138,7 @@ public final class MainActivity extends Activity {
             return;
         }
         if (!api.hasSavedSession()) {
-            showAuth(false);
+            showAccountOptions();
             return;
         }
         screen("Husky Chat Room", "Connecting to Husky");
@@ -146,7 +148,7 @@ public final class MainActivity extends Activity {
                 return;
             }
             JSONObject account = data.optJSONObject("account");
-            if (account == null) showAuth(false);
+            if (account == null) showAccountOptions();
             else signedIn(account);
         }, error -> showConnectionProblem(errorMessage(error)));
     }
@@ -157,9 +159,18 @@ public final class MainActivity extends Activity {
         root.addView(button("Privacy and safety", false, this::showPolicyMenu));
     }
 
-    private void showAuth(boolean signup) {
+    private void showAccountOptions() {
         username = "";
-        screen("Husky Chat Room", signup ? "Choose the username you’ll keep" : "Sign in to your rooms", true);
+        screen("Husky Chat Room", "");
+        root.addView(button("Sign in", true, () -> showAuth(false)));
+        root.addView(button("Sign up", false, () -> showAuth(true)));
+        root.addView(button("Privacy and safety", false, this::showPolicyMenu));
+    }
+
+    private void showAuth(boolean signup) {
+        screen(signup ? "Sign up" : "Sign in",
+            signup ? "Choose the username you’ll keep" : "Use your Husky account", true);
+        showingAccountForm = true;
         EditText name = field(signup ? "Permanent username" : "Username or email", InputType.TYPE_CLASS_TEXT, signup ? 24 : 254);
         root.addView(name);
         EditText email = field("Email address", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS, 254);
@@ -196,10 +207,9 @@ public final class MainActivity extends Activity {
                 }
             }, this::showError);
         }));
-        root.addView(button(signup ? "I already have an account" : "Sign up", false, () -> {
-            if (!busy) showAuth(!signup);
+        root.addView(button("Back to account options", false, () -> {
+            if (!busy) showAccountOptions();
         }));
-        root.addView(button("Privacy and safety", false, this::showPolicyMenu));
     }
 
     private void signedIn(JSONObject account) {
@@ -524,7 +534,7 @@ public final class MainActivity extends Activity {
             JSONObject response = api.request("POST", "account/logout", json());
             api.forgetSession();
             return response;
-        }, data -> showAuth(false), this::showError);
+        }, data -> showAccountOptions(), this::showError);
     }
 
     private void showPolicyMenu() {
@@ -617,6 +627,7 @@ public final class MainActivity extends Activity {
 
     private void screen(String title, String detail, boolean scrollable) {
         viewVersion++;
+        showingAccountForm = false;
         View focus = getCurrentFocus();
         if (focus != null) {
             getSystemService(InputMethodManager.class).hideSoftInputFromWindow(focus.getWindowToken(), 0);

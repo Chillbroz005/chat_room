@@ -2,7 +2,7 @@
 
 The native client uses the existing Husky HTTPS API. It targets Android 16 and runs on Android 12 or later. Android protects chat screens with a secure window, and room sharing sends the invite code and link. The app keeps the Husky session encrypted with Android Keystore and reads messages while a room is open.
 
-Husky for Android is for users 18 and older. The app uses https://chat-room-ee5.pages.dev and opens to sign-in or an existing session. It does not ask for an age, date of birth, identity document, or server address.
+Husky for Android is for users 18 and older. The app uses https://chat-room-ee5.pages.dev. Signed-out users choose **Sign in** or **Sign up** on the welcome screen, and users with a valid saved session go directly to their rooms. The app does not ask for an age, date of birth, identity document, or server address.
 
 ## Build
 
