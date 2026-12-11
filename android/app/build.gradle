@@ -1,0 +1,41 @@
+plugins {
+    id 'com.android.application' version '8.13.2'
+}
+
+android {
+    namespace 'com.chillbroz.huskychat'
+    compileSdk 36
+
+    def uploadKey = providers.environmentVariable('HUSKY_UPLOAD_KEYSTORE').orNull
+    if (uploadKey) {
+        signingConfigs {
+            play {
+                storeFile file(uploadKey)
+                storePassword providers.environmentVariable('HUSKY_UPLOAD_STORE_PASSWORD').get()
+                keyAlias providers.environmentVariable('HUSKY_UPLOAD_KEY_ALIAS').get()
+                keyPassword providers.environmentVariable('HUSKY_UPLOAD_KEY_PASSWORD').get()
+            }
+        }
+        buildTypes.release.signingConfig signingConfigs.play
+    }
+
+    defaultConfig {
+        applicationId 'com.chillbroz.huskychat'
+        minSdk 31
+        targetSdk 36
+        versionCode providers.gradleProperty('huskyVersionCode').orElse('3').get().toInteger()
+        versionName providers.gradleProperty('huskyVersionName').orElse('0.2.1').get()
+        buildConfigField 'String', 'BACKEND_URL', '"' + providers.gradleProperty('huskyBackendUrl').orElse('').get().replace('\\', '\\\\').replace('"', '\\"') + '"'
+    }
+
+    buildFeatures {
+        buildConfig true
+    }
+
+    sourceSets.main.assets.srcDir(rootProject.file('../legal'))
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}

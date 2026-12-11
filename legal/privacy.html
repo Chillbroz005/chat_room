@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Privacy policy | Husky Chat Room</title>
+  <link rel="stylesheet" href="policy.css">
+  <script src="policy.js" defer></script>
+</head>
+<body>
+  <main>
+    <p class="brand">Husky Chat Room</p>
+    <h1>Privacy policy</h1>
+    <p data-status>Draft for review. The operator details and effective date are pending.</p>
+
+    <h2>What this policy covers</h2>
+    <p>This policy covers Husky Chat Room on the web and Android. Husky uses data to operate accounts and chat rooms, protect the service, respond to requests, and meet applicable legal obligations.</p>
+
+    <h2>Data we use</h2>
+    <ul>
+      <li><strong>Account details.</strong> Your username, email when collected, profile icon, registration date, and salted password hash help us create and authenticate your account. Other participants see your username or display name. Your registered email is kept out of the chat interface.</li>
+      <li><strong>Room data.</strong> Husky uses room codes, names, expiry settings, memberships, messages, reactions, and activity to operate and moderate chats. Members can see what you post. Room names and other information can appear in the room directory.</li>
+      <li><strong>Session and security data.</strong> The website uses a signed session cookie. Android encrypts its server-issued session using Android Keystore. The host receives connection information such as IP addresses. Husky uses security records, including hashed rate-limit identifiers and timestamps, to authenticate sessions and limit abuse.</li>
+      <li><strong>Age eligibility on Android.</strong> The Android app asks whether you are under 18 or at least 18. Only confirmation of 18 or older is saved on the phone, and it is not sent to Husky. The app does not ask for your date of birth or an identity document.</li>
+      <li><strong>Support and reports.</strong> When you email Husky Support, we receive the address and details you provide. We use them to respond, investigate, and document the outcome.</li>
+    </ul>
+
+    <h2>Access and service providers</h2>
+    <p>Cloudflare hosts Husky's service and database. Husky uses HTTPS and stores messages on the server, where authorised personnel can access them for operations, moderation, and lawful requests. Chat is not end-to-end encrypted.</p>
+    <p>On the website, GIF and sticker searches go to GIPHY. If your web version uses an external invite QR generator, that provider receives the invite URL when a code is generated. Where Telegram creator mentions are configured, such a mention may send message text, the sender's display name, and room information to the configured Telegram destination. These providers may process information under their own policies. Providers may process information in other jurisdictions subject to applicable law.</p>
+    <p>Recipients can share or save chat information outside Husky, including from the web client. When you share an invitation through another app, that app receives the invite details. Husky may disclose specific information where legally required, including in response to a valid request from a competent authority.</p>
+
+    <h2>Retention</h2>
+    <ul>
+      <li><strong>Rooms and messages.</strong> The website defaults to 30 days, with a configurable expiry of one minute to 30 days. An admin can extend a room and its messages. The API removes expired rooms and associated messages from the active database when cleanup runs on an API request.</li>
+      <li><strong>Accounts.</strong> Accounts have no automatic expiry. You can request deletion. Copies held by recipients can remain outside the service.</li>
+      <li><strong>Security records.</strong> Husky's login-attempt and rate-limit records become eligible for cleanup after 24 hours. Cleanup occurs on relevant requests. Separate infrastructure logs and legal holds can have different retention periods.</li>
+      <li><strong>Optional Telegram records.</strong> The application makes webhook diagnostics eligible for cleanup after seven days and processed update identifiers after 90 days. Telegram and its recipients manage their own copies.</li>
+      <li><strong>Recovery history.</strong> Cloudflare D1 offers point-in-time recovery for seven days on Workers Free and 30 days on Workers Paid. Records can remain in this history after deletion from the active database.</li>
+    </ul>
+    <p>Where Indian intermediary rules require it, registration information after account withdrawal or cancellation, and material removed for investigation, may need to be preserved for 180 days or longer under a lawful order. The operator must confirm applicable periods and restrict use to the lawful purpose. This is separate from routine chat expiry.</p>
+
+    <h2>Data requests and complaints</h2>
+    <p>Contact Husky Support to ask about access, correction, erasure, or other applicable rights. Where processing relies on consent, you can ask to withdraw it. To remove an account, use the <a href="delete-account.html">account deletion instructions</a>. We may need to verify your control of the account. Keep your password and session token out of any request.</p>
+    <p>See <a href="grievances.html">grievances and support</a> for privacy and moderation complaints. We will post the effective date of policy changes and give notice when required.</p>
+
+    <h2>Privacy contact</h2>
+    <div data-contacts data-subject="Husky privacy request"></div>
+    <p><a href="index.html">All Husky policies</a></p>
+  </main>
+</body>
+</html>

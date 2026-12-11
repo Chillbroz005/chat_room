@@ -1,0 +1,97 @@
+name: Android
+
+on:
+  push:
+    branches: [main]
+    tags: ['android-v*']
+  pull_request:
+    paths:
+      - 'android/**'
+      - 'legal/**'
+      - '.github/workflows/android.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.14.6'
+      - name: Install Android 16 SDK
+        run: sdkmanager 'platforms;android-36' 'build-tools;36.0.0'
+      - name: Build and lint
+        env:
+          HUSKY_BACKEND_URL: ${{ vars.HUSKY_BACKEND_URL }}
+        run: gradle --no-daemon :app:assembleDebug :app:lintDebug "-PhuskyBackendUrl=$HUSKY_BACKEND_URL"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: husky-android-debug
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+
+  play-internal:
+    if: startsWith(github.ref, 'refs/tags/android-v') && vars.HUSKY_PLAY_INTERNAL_ENABLED == 'true'
+    needs: android
+    runs-on: ubuntu-latest
+    environment: play-internal
+    concurrency:
+      group: husky-play-internal
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.14.6'
+      - name: Install Android 16 SDK
+        run: sdkmanager 'platforms;android-36' 'build-tools;36.0.0'
+      - name: Build signed app bundle
+        working-directory: android
+        env:
+          HUSKY_BACKEND_URL: ${{ vars.HUSKY_BACKEND_URL }}
+          KEYSTORE_BASE64: ${{ secrets.HUSKY_UPLOAD_KEYSTORE_BASE64 }}
+          HUSKY_UPLOAD_STORE_PASSWORD: ${{ secrets.HUSKY_UPLOAD_STORE_PASSWORD }}
+          HUSKY_UPLOAD_KEY_ALIAS: ${{ secrets.HUSKY_UPLOAD_KEY_ALIAS }}
+          HUSKY_UPLOAD_KEY_PASSWORD: ${{ secrets.HUSKY_UPLOAD_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$GITHUB_REF_NAME" =~ ^android-v(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})$ ]]; then
+            echo 'Use a release tag such as android-v1.2.3.' >&2
+            exit 1
+          fi
+          version_name="${GITHUB_REF_NAME#android-v}"
+          version_code=$((BASH_REMATCH[1] * 1000000 + BASH_REMATCH[2] * 1000 + BASH_REMATCH[3]))
+          if (( version_code < 1 || version_code > 2100000000 )); then
+            echo 'The release tag is outside the supported Play version code range.' >&2
+            exit 1
+          fi
+          : "${HUSKY_BACKEND_URL:?Set the HUSKY_BACKEND_URL repository variable}"
+          : "${KEYSTORE_BASE64:?Set the upload keystore secret}"
+          export HUSKY_UPLOAD_KEYSTORE
+          HUSKY_UPLOAD_KEYSTORE="$(mktemp "$RUNNER_TEMP/husky-upload.XXXXXX")"
+          trap 'rm -f "$HUSKY_UPLOAD_KEYSTORE"' EXIT
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$HUSKY_UPLOAD_KEYSTORE"
+          gradle --no-daemon :app:bundleRelease "-PhuskyBackendUrl=$HUSKY_BACKEND_URL" \
+            "-PhuskyVersionCode=$version_code" "-PhuskyVersionName=$version_name"
+      - name: Release to internal testers
+        uses: r0adkll/upload-google-play@e738b9dd8f2476ea806d921b64aacd24f34515a5 # v1.1.5
+        with:
+          serviceAccountJsonPlainText: ${{ secrets.HUSKY_PLAY_SERVICE_ACCOUNT_JSON }}
+          packageName: com.chillbroz.huskychat
+          releaseFiles: android/app/build/outputs/bundle/release/app-release.aab
+          tracks: internal
+          status: completed
