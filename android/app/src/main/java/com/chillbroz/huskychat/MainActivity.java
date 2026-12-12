@@ -7,6 +7,8 @@ import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Intent;
 import android.content.res.ColorStateList;
+import android.media.Ringtone;
+import android.media.RingtoneManager;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -24,17 +26,21 @@ import android.text.TextWatcher;
 import android.text.method.LinkMovementMethod;
 import android.text.style.ClickableSpan;
 import android.text.style.URLSpan;
+import android.text.util.Linkify;
 import android.view.Gravity;
+import android.view.HapticFeedbackConstants;
 import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewConfiguration;
 import android.view.WindowInsets;
-import android.view.WindowManager;
 import android.view.inputmethod.InputMethodManager;
 import android.window.OnBackInvokedDispatcher;
 import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.PopupMenu;
 import android.widget.ScrollView;
@@ -48,6 +54,7 @@ import org.json.JSONObject;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.net.URI;
+import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.text.DateFormat;
 import java.util.Date;
@@ -61,27 +68,38 @@ import java.util.concurrent.Executors;
 import java.util.function.Consumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+
 import javax.net.ssl.HttpsURLConnection;
 
 public final class MainActivity extends Activity {
-    private static final int WA_TEAL = 0xff008069;
-    private static final int WA_TEAL_DARK = 0xff006b58;
-    private static final int WA_TEAL_LIGHT = 0xffe7f8f0;
-    private static final int WA_WALLPAPER = 0xffefeae2;
-    private static final int WA_OUTGOING = 0xffd9fdd3;
-    private static final int WA_INCOMING = Color.WHITE;
-    private static final int WA_EVENT_PILL = 0xffe1f3fb;
-    private static final int WA_INK = 0xff111b21;
-    private static final int WA_MUTED = 0xff667781;
-    private static final int WA_DIVIDER = 0xffe9edef;
-    private static final int WA_DANGER = 0xffb42318;
+    private static final int WA_TEAL = 0xff00a884;
+    private static final int WA_TEAL_DARK = 0xff0b141a;
+    private static final int WA_TEAL_LIGHT = 0xff202c33;
+    private static final int WA_WALLPAPER = 0xff0b141a;
+    private static final int WA_OUTGOING = 0xff005c4b;
+    private static final int WA_INCOMING = 0xff202c33;
+    private static final int WA_EVENT_PILL = 0xff182229;
+    private static final int WA_INK = 0xffe9edef;
+    private static final int WA_MUTED = 0xff8696a0;
+    private static final int WA_DIVIDER = 0xff1f2c34;
+    private static final int WA_DANGER = 0xfff15c6d;
+    private static final int WA_FAB = 0xff25d366;
     private static final int WHITE = Color.WHITE;
     private static final int[] AVATAR_COLORS = {
         0xff008069, 0xff128c7e, 0xff215bb4, 0xff6b5dde, 0xffc2410c, 0xff0f766e, 0xff7c3aed
     };
     private static final String[] REACTIONS = {"👍", "❤️", "😂", "😮", "😢", "🎉"};
 
-    private final ExecutorService requests = Executors.newSingleThreadExecutor();
+    private static final String[][] EMOJI_CATS = {
+        {"Smileys", "😀😃😄😁😆😅😂🤣🥹😊😇🙂😉😍🥰😘😋😛😜🤪😎🥳🤩😏😒😔😢😭😤😡😱🤔🫡🤗🤭😴😷🤒🤯🤠"},
+        {"People", "👋🤚🖐️✋👌🤌🤏✌️🤞🫰🤟🤘🤙👈👉👆👇👍👎✊👊👏🙌🫶🙏✍️💪👀🧠👦👧🧑👨👩"},
+        {"Animals", "🐶🐱🐭🐹🐰🦊🐻🐼🐨🐯🦁🐮🐷🐸🐵🙈🙉🙊🐔🐧🐦🦆🦉🐺🐴🦄🐝🦋🐢🐍🐙🐬🐳🦈🐊"},
+        {"Food", "🍏🍎🍊🍋🍌🍉🍇🍓🍒🍑🥭🍍🥝🍅🥑🥦🌶️🌽🥕🥐🍞🧀🥚🍔🍟🍕🌮🌯🍜🍣🍰🎂🍩🍪☕🍺🥂"},
+        {"Travel", "🚗🚕🚌🏎️🚓🚑🚒🚲🛵🏍️✈️🚀🛸⛵🚢🏠🏡🏢🏥🏫🏰🗽🗼🌍🌙⭐☀️🌈⚡🔥💧🌊"},
+        {"Symbols", "❤️🧡💛💚💙💜🖤🤍💔❤️‍🔥💕💞💓💗💖💘💝💯💢💥💫✅❌⚠️❓❗🎵🎶🔔🔒🔑🎉🎊🏆"}
+    };
+
+    private final ExecutorService requests = Executors.newCachedThreadPool();
     private final Handler main = new Handler(Looper.getMainLooper());
     private HuskyApi api;
     private PolicyDocuments policies;
@@ -89,6 +107,7 @@ public final class MainActivity extends Activity {
     private LinearLayout root;
     private TextView status;
     private TextView roomSubtitle;
+    private TextView settingsActionBtn;
     private TextView mutedBanner;
     private LinearLayout replyBanner;
     private TextView replyBannerText;
@@ -96,6 +115,15 @@ public final class MainActivity extends Activity {
     private LinearLayout messages;
     private EditText composer;
     private Button sendButton;
+
+    // Inline WhatsApp-style Emoji / GIF / Sticker drawer
+    private LinearLayout pickerDrawer;
+    private LinearLayout pickerBody;
+    private EditText mediaSearchInput;
+    private LinearLayout mediaSearchRow;
+    private String activePickerMode = "emoji"; // "emoji", "gif", "sticker"
+    private int activeEmojiCat = 0;
+    private String cachedGiphyKey = "";
 
     private String username = "";
     private boolean signedInAccount;
@@ -105,17 +133,20 @@ public final class MainActivity extends Activity {
     private boolean amCreator;
     private String myDisplayName = "";
     private long replyToId = 0;
-    private String replyToPreview = "";
     private String rendered = "";
     private JSONObject currentThread;
     private JSONArray cachedRooms = new JSONArray();
     private String roomFilter = "";
+    private int activeRoomTab = 0; // 0 = All Rooms, 1 = My Rooms, 2 = Archived
+    private long lastArchiveTapMs = 0;
     private String pendingSharedText = "";
     private boolean busy;
     private boolean refreshing;
     private boolean visible;
     private boolean destroyed;
     private boolean showingAccountForm;
+    private static final int REQ_RINGTONE = 901;
+    private String lastNotifiedMsgKey = "";
     private boolean checkedUpdates;
     private int viewVersion;
 
@@ -129,10 +160,10 @@ public final class MainActivity extends Activity {
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
-        getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        // TEST-MODE: FLAG_SECURE & setRecentsScreenshotEnabled(false) temporarily disabled for device screenshot testing.
+        // Re-enable both before final release build.
         policies = new PolicyDocuments(this);
         if (Build.VERSION.SDK_INT >= 33) {
-            setRecentsScreenshotEnabled(false);
             getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
                 OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::navigateBack);
         }
@@ -140,6 +171,17 @@ public final class MainActivity extends Activity {
         handleIncomingIntent(getIntent());
         openHusky();
         checkForUpdates(true);
+    }
+
+    @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_RINGTONE && resultCode == RESULT_OK && data != null) {
+            Uri uri = data.getParcelableExtra(RingtoneManager.EXTRA_RINGTONE_PICKED_URI);
+            getPreferences(MODE_PRIVATE).edit()
+                .putString("notif_sound_uri", uri == null ? "" : uri.toString())
+                .apply();
+            toast(uri == null ? "Notification sound set to Silent." : "Notification sound updated.");
+        }
     }
 
     @Override protected void onNewIntent(Intent intent) {
@@ -189,7 +231,7 @@ public final class MainActivity extends Activity {
     }
 
     @Override public boolean onKeyUp(int keyCode, KeyEvent event) {
-        if (Build.VERSION.SDK_INT < 33 && keyCode == KeyEvent.KEYCODE_BACK && event.isTracking() && !event.isCanceled()) {
+        if (Build.VERSION.SDK_INT < 33 && keyCode == KeyEvent.KEYCODE_BACK && !event.isCanceled()) {
             navigateBack();
             return true;
         }
@@ -197,9 +239,17 @@ public final class MainActivity extends Activity {
     }
 
     private void navigateBack() {
+        if (pickerDrawer != null && pickerDrawer.getVisibility() == View.VISIBLE) {
+            pickerDrawer.setVisibility(View.GONE);
+            return;
+        }
+        if (roomId != null) {
+            busy = false;
+            leaveRoom(true);
+            return;
+        }
         if (busy) return;
-        if (roomId != null) leaveRoom(true);
-        else if (showingAccountForm) showAccountOptions();
+        if (showingAccountForm) showAccountOptions();
         else if (!moveTaskToBack(false)) finish();
     }
 
@@ -246,7 +296,7 @@ public final class MainActivity extends Activity {
         simpleScreen("Husky", "Temporary, private group chats");
 
         LinearLayout card = column();
-        card.setBackground(shape(WHITE, 16));
+        card.setBackground(shape(WA_INCOMING, 16));
         card.setPadding(dp(18), dp(18), dp(18), dp(18));
         card.addView(label("Welcome to Husky", 20, WA_INK, true));
         card.addView(label("Sign in to keep your username across devices, or continue as a guest.", 14, WA_MUTED));
@@ -275,7 +325,7 @@ public final class MainActivity extends Activity {
         showingAccountForm = true;
 
         LinearLayout card = column();
-        card.setBackground(shape(WHITE, 16));
+        card.setBackground(shape(WA_INCOMING, 16));
         card.setPadding(dp(16), dp(16), dp(16), dp(16));
 
         EditText name = field(signup ? "Username (3–24 chars)" : "Username or email", InputType.TYPE_CLASS_TEXT, signup ? 24 : 254);
@@ -355,7 +405,7 @@ public final class MainActivity extends Activity {
     private void showPolicyAcceptance(boolean guestMode) {
         simpleScreen("Review Husky’s rules", "Read and accept before joining chats");
         LinearLayout card = column();
-        card.setBackground(shape(WHITE, 16));
+        card.setBackground(shape(WA_INCOMING, 16));
         card.setPadding(dp(16), dp(16), dp(16), dp(16));
         card.addView(waButton("Terms & community rules", false, () -> showPolicy(PolicyDocuments.Page.TERMS)));
         card.addView(space(8));
@@ -388,83 +438,64 @@ public final class MainActivity extends Activity {
         myRole = "member";
         amCreator = false;
         replyToId = 0;
-        replyToPreview = "";
         currentThread = null;
+        pickerDrawer = null;
         main.removeCallbacks(refresh);
         viewVersion++;
         showingAccountForm = false;
+        busy = false;
         hideKeyboard();
 
         FrameLayout frame = new FrameLayout(this);
-        frame.setBackgroundColor(WHITE);
-        frame.setOnApplyWindowInsetsListener((view, insets) -> {
-            var bars = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
-            view.setPadding(bars.left, 0, bars.right, bars.bottom);
-            return insets;
-        });
+        frame.setBackgroundColor(WA_WALLPAPER);
 
         LinearLayout page = column();
         frame.addView(page, new FrameLayout.LayoutParams(-1, -1));
 
-        // WhatsApp Green Header
         LinearLayout topBar = column();
-        topBar.setBackgroundColor(WA_TEAL);
-        topBar.setOnApplyWindowInsetsListener((v, insets) -> {
-            var bars = insets.getInsets(WindowInsets.Type.statusBars() | WindowInsets.Type.displayCutout());
-            v.setPadding(dp(16), dp(10) + bars.top, dp(8), dp(10));
-            return insets;
-        });
+        topBar.setBackgroundColor(WA_TEAL_DARK);
 
         LinearLayout headerRow = row();
         LinearLayout titleCol = column();
-        TextView brand = label("Husky", 21, WHITE, true);
-        TextView sub = label(signedInAccount ? "@" + username : "Guest mode", 13, 0xffd9fdd3);
+        TextView brand = label("Husky", 22, WHITE, true);
+        TextView sub = label(signedInAccount ? "@" + username : "Guest mode", 12, WA_MUTED);
         titleCol.addView(brand);
         titleCol.addView(sub);
         headerRow.addView(titleCol, new LinearLayout.LayoutParams(0, -2, 1));
 
-        EditText searchInput = field("Search rooms or code…", InputType.TYPE_CLASS_TEXT, 48);
-        searchInput.setVisibility(View.GONE);
-        searchInput.setText(roomFilter);
-
-        headerRow.addView(iconAction("🔍", "Search rooms", () -> {
-            if (searchInput.getVisibility() == View.VISIBLE) {
-                searchInput.setVisibility(View.GONE);
-                searchInput.setText("");
-                roomFilter = "";
-                renderRoomsList();
-            } else {
-                searchInput.setVisibility(View.VISIBLE);
-                searchInput.requestFocus();
-            }
-        }));
-        headerRow.addView(iconAction("🔑", "Join by room code", () -> {
+        headerRow.addView(iconAction("→", "Join room", () -> {
             if (!busy) showJoinDialog("", false);
+        }));
+        headerRow.addView(iconAction("＋", "Create room", () -> {
+            if (!busy) showCreateRoomDialog();
         }));
         headerRow.addView(overflowAction(anchor -> {
             PopupMenu menu = new PopupMenu(this, anchor);
-            menu.getMenu().add(0, 1, 0, "Create new room");
-            menu.getMenu().add(0, 2, 1, "Join by room code");
-            menu.getMenu().add(0, 3, 2, "Refresh rooms");
-            menu.getMenu().add(0, 4, 3, signedInAccount ? "Account & settings" : "Sign in / Sign up");
-            menu.getMenu().add(0, 5, 4, "Check for updates");
-            menu.getMenu().add(0, 6, 5, "Privacy & safety");
-            if (signedInAccount) menu.getMenu().add(0, 7, 6, "Sign out");
+            menu.getMenu().add(0, 1, 0, "Settings");
+            menu.getMenu().add(0, 2, 1, "Refresh rooms");
+            menu.getMenu().add(0, 3, 2, signedInAccount ? "Account" : "Sign in / Sign up");
+            menu.getMenu().add(0, 4, 3, "Check for updates");
+            menu.getMenu().add(0, 5, 4, "Privacy & safety");
+            if (signedInAccount) menu.getMenu().add(0, 6, 5, "Sign out");
             menu.setOnMenuItemClickListener(item -> {
                 switch (item.getItemId()) {
-                    case 1 -> showCreateRoomDialog();
-                    case 2 -> showJoinDialog("", false);
-                    case 3 -> fetchRooms();
-                    case 4 -> { if (signedInAccount) showSettings(); else showAccountOptions(); }
-                    case 5 -> checkForUpdates(false);
-                    case 6 -> showPolicyMenu();
-                    case 7 -> signOut();
+                    case 1 -> showSettings();
+                    case 2 -> fetchRooms();
+                    case 3 -> { if (signedInAccount) showSettings(); else showAccountOptions(); }
+                    case 4 -> checkForUpdates(false);
+                    case 5 -> showPolicyMenu();
+                    case 6 -> signOut();
                 }
                 return true;
             });
             menu.show();
         }));
         topBar.addView(headerRow);
+
+        // Inline WhatsApp-style Search Box
+        EditText searchInput = field("🔍  Search rooms or code…", InputType.TYPE_CLASS_TEXT, 48);
+        searchInput.setBackground(shape(WA_INCOMING, 22));
+        searchInput.setText(roomFilter);
         topBar.addView(searchInput);
         page.addView(topBar);
 
@@ -501,21 +532,57 @@ public final class MainActivity extends Activity {
             @Override public void afterTextChanged(Editable s) {}
         });
 
-        // WhatsApp Floating Action Button (+ New Room)
+        // Bottom Navigation: All Rooms | My Rooms | Archived
+        LinearLayout bottomNav = row();
+        bottomNav.setBackgroundColor(WA_TEAL_DARK);
+        bottomNav.setPadding(dp(8), dp(6), dp(8), dp(8));
+        String[] tabNames = {"All rooms", "My rooms", "Archived"};
+        TextView[] tabViews = new TextView[3];
+        for (int t = 0; t < 3; t++) {
+            final int tabIdx = t;
+            TextView tv = label(tabNames[t], 13, t == activeRoomTab ? WHITE : WA_MUTED, t == activeRoomTab);
+            tv.setGravity(Gravity.CENTER);
+            tv.setPadding(dp(8), dp(10), dp(8), dp(10));
+            tv.setBackground(shape(t == activeRoomTab ? WA_INCOMING : Color.TRANSPARENT, 18));
+            tv.setOnClickListener(v -> {
+                if (tabIdx == 2) {
+                    long nowMs = System.currentTimeMillis();
+                    if (activeRoomTab != 2 && nowMs - lastArchiveTapMs > 450) {
+                        lastArchiveTapMs = nowMs;
+                        return;
+                    }
+                    lastArchiveTapMs = 0;
+                }
+                activeRoomTab = tabIdx;
+                for (int k = 0; k < 3; k++) {
+                    tabViews[k].setTextColor(k == activeRoomTab ? WHITE : WA_MUTED);
+                    tabViews[k].setTypeface(k == activeRoomTab ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+                    tabViews[k].setBackground(shape(k == activeRoomTab ? WA_INCOMING : Color.TRANSPARENT, 18));
+                }
+                renderRoomsList();
+            });
+            tabViews[t] = tv;
+            bottomNav.addView(tv, new LinearLayout.LayoutParams(0, -2, 1));
+        }
+        page.addView(bottomNav);
+
         TextView fab = new TextView(this);
         fab.setText("＋");
         fab.setTextSize(26);
-        fab.setTextColor(WHITE);
+        fab.setTextColor(WA_TEAL_DARK);
+        fab.setTypeface(Typeface.DEFAULT_BOLD);
         fab.setGravity(Gravity.CENTER);
         fab.setContentDescription("Create room");
-        fab.setBackground(shape(WA_TEAL, 28));
+        fab.setBackground(shape(WA_FAB, 16));
         fab.setElevation(dp(6));
         fab.setOnClickListener(v -> { if (!busy) showCreateRoomDialog(); });
-        FrameLayout.LayoutParams fabLp = new FrameLayout.LayoutParams(dp(56), dp(56), Gravity.BOTTOM | Gravity.END);
-        fabLp.setMargins(0, 0, dp(20), dp(22));
+        FrameLayout.LayoutParams fabLp = new FrameLayout.LayoutParams(dp(54), dp(54), Gravity.BOTTOM | Gravity.END);
+        fabLp.setMargins(0, 0, dp(18), dp(68));
         frame.addView(fab, fabLp);
 
+        applyEdgeToEdgeInsets(frame, topBar, dp(16), dp(10), dp(8), dp(10));
         setContentView(frame);
+        frame.requestApplyInsets();
         fetchRooms();
     }
 
@@ -536,9 +603,24 @@ public final class MainActivity extends Activity {
         });
     }
 
+    private Set<String> archivedRooms() {
+        return getPreferences(MODE_PRIVATE).getStringSet("archived:" + accountKey(), Set.of());
+    }
+
+    private void toggleArchiveRoom(String code, boolean archive) {
+        Set<String> updated = new HashSet<>(archivedRooms());
+        if (archive) updated.add(code);
+        else updated.remove(code);
+        getPreferences(MODE_PRIVATE).edit().putStringSet("archived:" + accountKey(), updated).apply();
+        toast(archive ? "Room archived (double tap Archived tab to view)" : "Room unarchived");
+        renderRoomsList();
+    }
+
     private void renderRoomsList() {
         if (root == null || roomId != null) return;
         root.removeAllViews();
+        Set<String> archived = archivedRooms();
+        int touchSlop = ViewConfiguration.get(this).getScaledTouchSlop();
         int shown = 0;
         for (int i = 0; i < cachedRooms.length(); i++) {
             JSONObject room = cachedRooms.optJSONObject(i);
@@ -546,21 +628,24 @@ public final class MainActivity extends Activity {
             String code = room.optString("id");
             String name = room.optString("name", code);
             String creator = room.optString("creatorName", "Guest");
+            boolean isArchived = archived.contains(code);
+            boolean isYourRoom = room.optBoolean("isYourRoom");
+            if (activeRoomTab == 0 && isArchived) continue;
+            if (activeRoomTab == 1 && (isArchived || !isYourRoom)) continue;
+            if (activeRoomTab == 2 && !isArchived) continue;
             if (!roomFilter.isEmpty() && !name.toLowerCase(Locale.ROOT).contains(roomFilter)
                 && !code.toLowerCase(Locale.ROOT).contains(roomFilter)
                 && !creator.toLowerCase(Locale.ROOT).contains(roomFilter)) continue;
 
             boolean locked = room.optBoolean("hasPassword");
-            boolean isYourRoom = room.optBoolean("isYourRoom");
             int membersCount = room.optInt("memberCount");
             int onlineCount = room.optInt("onlineCount");
             long expiresAt = room.optLong("expiresAt");
 
             LinearLayout item = row();
             item.setPadding(dp(14), dp(12), dp(14), dp(12));
-            item.setBackgroundColor(WHITE);
+            item.setBackgroundColor(WA_WALLPAPER);
 
-            // Circular WhatsApp Avatar
             TextView avatar = new TextView(this);
             String initials = name.isEmpty() ? "H" : name.substring(0, 1).toUpperCase(Locale.ROOT);
             avatar.setText(initials);
@@ -574,7 +659,6 @@ public final class MainActivity extends Activity {
             avLp.rightMargin = dp(12);
             item.addView(avatar, avLp);
 
-            // Middle column: Room Name + Creator/Members
             LinearLayout mid = column();
             String titleLine = name + (locked ? "  🔒" : "");
             TextView nameView = label(titleLine, 16, WA_INK, true);
@@ -590,7 +674,6 @@ public final class MainActivity extends Activity {
             mid.addView(metaView);
             item.addView(mid, new LinearLayout.LayoutParams(0, -2, 1));
 
-            // Right column: Expiry + Room Code pill
             LinearLayout right = column();
             right.setGravity(Gravity.END);
             right.addView(label(formatExpiryShort(expiresAt), 11, WA_MUTED));
@@ -604,6 +687,38 @@ public final class MainActivity extends Activity {
                 if (busy) return;
                 if (locked && !isYourRoom) showJoinDialog(code, true);
                 else joinRoom(code, "", signedInAccount ? username : "");
+            });
+            item.setOnTouchListener(new View.OnTouchListener() {
+                float downX, downY;
+                boolean swiping;
+                @Override public boolean onTouch(View v, MotionEvent ev) {
+                    switch (ev.getActionMasked()) {
+                        case MotionEvent.ACTION_DOWN -> { downX = ev.getRawX(); downY = ev.getRawY(); swiping = false; }
+                        case MotionEvent.ACTION_MOVE -> {
+                            float dx = ev.getRawX() - downX, dy = ev.getRawY() - downY;
+                            if (!swiping && dx > touchSlop && Math.abs(dx) > Math.abs(dy) * 1.4f) {
+                                swiping = true;
+                                v.getParent().requestDisallowInterceptTouchEvent(true);
+                            }
+                            if (swiping) {
+                                v.setTranslationX(Math.max(0f, Math.min(dp(80), dx)));
+                                return true;
+                            }
+                        }
+                        case MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                            if (swiping) {
+                                boolean trigger = v.getTranslationX() >= dp(48);
+                                v.animate().translationX(0f).setDuration(140).start();
+                                v.getParent().requestDisallowInterceptTouchEvent(false);
+                                if (trigger && ev.getActionMasked() == MotionEvent.ACTION_UP) {
+                                    toggleArchiveRoom(code, !isArchived);
+                                }
+                                return true;
+                            }
+                        }
+                    }
+                    return false;
+                }
             });
             root.addView(item);
 
@@ -672,7 +787,7 @@ public final class MainActivity extends Activity {
             run(() -> api.request("POST", "rooms", body), data -> {
                 String generatedKey = data.optString("adminKey", "");
                 roomAdminKey = generatedKey;
-                enterRoom(data);
+                enterRoom(data, true);
                 if (!generatedKey.isEmpty()) {
                     new AlertDialog.Builder(this)
                         .setTitle("Admin password")
@@ -723,14 +838,14 @@ public final class MainActivity extends Activity {
         run(() -> api.request("POST", "rooms/" + code + "/join", body, headerKey), data -> {
             JSONObject mem = data.optJSONObject("member");
             roomAdminKey = (mem != null && "admin".equals(mem.optString("role")) && headerKey != null) ? headerKey : "";
-            enterRoom(data);
+            enterRoom(data, false);
         }, this::showErrorToast);
     }
 
     // =========================================================================
     // WHATSAPP-STYLE CHAT ROOM SCREEN
     // =========================================================================
-    private void enterRoom(JSONObject data) {
+    private void enterRoom(JSONObject data, boolean justCreated) {
         JSONObject room = data.optJSONObject("room");
         if (room == null || !room.optString("id").matches("[A-Z0-9]{6}")) {
             toast("The server did not return a valid room.");
@@ -742,33 +857,29 @@ public final class MainActivity extends Activity {
             myRole = mem.optString("role", "member");
             amCreator = mem.optBoolean("isCreator");
             myDisplayName = mem.optString("displayName", username);
+        } else if (justCreated) {
+            myRole = "admin";
+            amCreator = true;
+            myDisplayName = data.optString("creatorName", username);
         }
         rendered = "";
+        lastNotifiedMsgKey = "";
         currentThread = null;
         replyToId = 0;
-        replyToPreview = "";
         viewVersion++;
         hideKeyboard();
 
         LinearLayout page = column();
         page.setBackgroundColor(WA_WALLPAPER);
-        page.setOnApplyWindowInsetsListener((view, insets) -> {
-            var bars = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
-            var keyboard = insets.getInsets(WindowInsets.Type.ime());
-            view.setPadding(bars.left, 0, bars.right, Math.max(bars.bottom, keyboard.bottom));
-            return WindowInsets.CONSUMED;
-        });
 
-        // WhatsApp Chat Top Bar
+        // WhatsApp Dark Chat Top Bar
         LinearLayout topBar = row();
-        topBar.setBackgroundColor(WA_TEAL);
-        topBar.setOnApplyWindowInsetsListener((v, insets) -> {
-            var bars = insets.getInsets(WindowInsets.Type.statusBars() | WindowInsets.Type.displayCutout());
-            v.setPadding(dp(4), dp(8) + bars.top, dp(6), dp(8));
-            return insets;
-        });
+        topBar.setBackgroundColor(WA_TEAL_DARK);
 
-        topBar.addView(iconAction("←", "Back to rooms", () -> leaveRoom(true)));
+        topBar.addView(iconAction("←", "Back to rooms", () -> {
+            busy = false;
+            leaveRoom(true);
+        }));
 
         String roomName = room.optString("name", roomId);
         TextView avatar = new TextView(this);
@@ -777,7 +888,7 @@ public final class MainActivity extends Activity {
         avatar.setTypeface(Typeface.DEFAULT_BOLD);
         avatar.setTextColor(WHITE);
         avatar.setGravity(Gravity.CENTER);
-        avatar.setBackground(shape(WA_TEAL_DARK, 19));
+        avatar.setBackground(shape(AVATAR_COLORS[Math.abs(roomId.hashCode()) % AVATAR_COLORS.length], 19));
         LinearLayout.LayoutParams avLp = new LinearLayout.LayoutParams(dp(38), dp(38));
         avLp.rightMargin = dp(10);
         topBar.addView(avatar, avLp);
@@ -786,7 +897,7 @@ public final class MainActivity extends Activity {
         TextView titleView = label(roomName, 17, WHITE, true);
         titleView.setSingleLine();
         titleView.setEllipsize(TextUtils.TruncateAt.END);
-        roomSubtitle = label("Room " + roomId + " · " + myDisplayName, 12, 0xffd9fdd3);
+        roomSubtitle = label("Room " + roomId + " · " + myDisplayName, 12, WA_MUTED);
         roomSubtitle.setSingleLine();
         roomSubtitle.setEllipsize(TextUtils.TruncateAt.END);
         titleCol.addView(titleView);
@@ -794,21 +905,27 @@ public final class MainActivity extends Activity {
         titleCol.setOnClickListener(v -> showRoomInfoDialog());
         topBar.addView(titleCol, new LinearLayout.LayoutParams(0, -2, 1));
 
-        topBar.addView(iconAction("🔗", "Share invite", this::shareInvite));
+        topBar.addView(iconAction("✎", "Change username", this::showRenameDialog));
+        topBar.addView(iconAction("↪", "Leave room", () -> { busy = false; leaveRoom(true); }));
+        settingsActionBtn = iconAction("⚙", "Room settings", this::showRoomSettingsDialog);
+        settingsActionBtn.setVisibility("admin".equals(myRole) ? View.VISIBLE : View.GONE);
+        topBar.addView(settingsActionBtn);
         topBar.addView(overflowAction(anchor -> {
             PopupMenu menu = new PopupMenu(this, anchor);
             menu.getMenu().add(0, 1, 0, "Edit my username");
             menu.getMenu().add(0, 2, 1, "People here");
             menu.getMenu().add(0, 3, 2, "Room info & rules");
-            if ("admin".equals(myRole)) menu.getMenu().add(0, 4, 3, "Room settings");
-            menu.getMenu().add(0, 5, 4, "Leave room");
+            menu.getMenu().add(0, 4, 3, "Share invite");
+            if ("admin".equals(myRole)) menu.getMenu().add(0, 5, 4, "Room settings");
+            menu.getMenu().add(0, 6, 5, "Leave room");
             menu.setOnMenuItemClickListener(item -> {
                 switch (item.getItemId()) {
                     case 1 -> showRenameDialog();
                     case 2 -> showMembersDialog();
                     case 3 -> showRoomInfoDialog();
-                    case 4 -> showRoomSettingsDialog();
-                    case 5 -> leaveRoom(true);
+                    case 4 -> shareInvite();
+                    case 5 -> showRoomSettingsDialog();
+                    case 6 -> { busy = false; leaveRoom(true); }
                 }
                 return true;
             });
@@ -821,7 +938,6 @@ public final class MainActivity extends Activity {
         status.setVisibility(View.GONE);
         page.addView(status);
 
-        // Messages Thread
         thread = new ScrollView(this);
         thread.setFillViewport(true);
         messages = column();
@@ -830,16 +946,14 @@ public final class MainActivity extends Activity {
         thread.addView(messages);
         page.addView(thread, new LinearLayout.LayoutParams(-1, 0, 1));
 
-        // Muted Banner
         mutedBanner = label("You are muted by an admin. You can still read messages.", 13, WA_DANGER);
         mutedBanner.setBackgroundColor(0xfffff2f2);
         mutedBanner.setPadding(dp(14), dp(8), dp(14), dp(8));
         mutedBanner.setVisibility(View.GONE);
         page.addView(mutedBanner);
 
-        // Reply Preview Banner
         replyBanner = row();
-        replyBanner.setBackgroundColor(WHITE);
+        replyBanner.setBackgroundColor(WA_INCOMING);
         replyBanner.setPadding(dp(12), dp(6), dp(8), dp(6));
         replyBanner.setVisibility(View.GONE);
         View replyAccent = new View(this);
@@ -859,20 +973,26 @@ public final class MainActivity extends Activity {
 
         // WhatsApp Bottom Composer Bar
         LinearLayout composerBar = row();
-        composerBar.setPadding(dp(8), dp(6), dp(8), dp(8));
+        composerBar.setPadding(dp(8), dp(6), dp(8), dp(6));
         composerBar.setBackgroundColor(WA_WALLPAPER);
 
         LinearLayout pill = row();
-        pill.setBackground(shape(WHITE, 24));
+        pill.setBackground(shape(WA_INCOMING, 24));
         pill.setPadding(dp(8), dp(2), dp(8), dp(2));
 
         TextView emojiBtn = new TextView(this);
         emojiBtn.setText("☺");
-        emojiBtn.setTextSize(20);
+        emojiBtn.setTextSize(21);
         emojiBtn.setTextColor(WA_MUTED);
-        emojiBtn.setPadding(dp(6), dp(6), dp(6), dp(6));
-        emojiBtn.setOnClickListener(v -> showQuickEmojiPicker());
+        emojiBtn.setPadding(dp(6), dp(6), dp(4), dp(6));
+        emojiBtn.setOnClickListener(v -> togglePicker("emoji"));
         pill.addView(emojiBtn);
+
+        TextView gifBtn = label("GIF", 12, WA_TEAL, true);
+        gifBtn.setBackground(shape(WA_TEAL_LIGHT, 8));
+        gifBtn.setPadding(dp(7), dp(4), dp(7), dp(4));
+        gifBtn.setOnClickListener(v -> togglePicker("gif"));
+        pill.addView(gifBtn);
 
         composer = new EditText(this);
         composer.setHint("Message");
@@ -883,22 +1003,33 @@ public final class MainActivity extends Activity {
         composer.setHintTextColor(WA_MUTED);
         composer.setTextSize(16);
         composer.setBackground(null);
-        composer.setPadding(dp(6), dp(10), dp(6), dp(10));
+        composer.setPadding(dp(8), dp(10), dp(6), dp(10));
+        composer.setOnFocusChangeListener((v, hasFocus) -> {
+            if (hasFocus && pickerDrawer != null) pickerDrawer.setVisibility(View.GONE);
+        });
         pill.addView(composer, new LinearLayout.LayoutParams(0, -2, 1));
         composerBar.addView(pill, new LinearLayout.LayoutParams(0, -2, 1));
 
         sendButton = new Button(this);
         sendButton.setText("➤");
         sendButton.setTextSize(18);
-        sendButton.setTextColor(WHITE);
-        sendButton.setBackground(shape(WA_TEAL, 24));
+        sendButton.setTextColor(WA_TEAL_DARK);
+        sendButton.setBackground(shape(WA_FAB, 24));
         sendButton.setOnClickListener(v -> send());
         LinearLayout.LayoutParams sendLp = new LinearLayout.LayoutParams(dp(46), dp(46));
         sendLp.leftMargin = dp(6);
         composerBar.addView(sendButton, sendLp);
-
         page.addView(composerBar);
+
+        // WhatsApp-style Bottom Emoji / GIF / Sticker Drawer
+        pickerDrawer = buildPickerDrawer();
+        pickerDrawer.setVisibility(View.GONE);
+        page.addView(pickerDrawer, new LinearLayout.LayoutParams(-1, dp(250)));
+
+        applyEdgeToEdgeInsets(page, topBar, dp(4), dp(8), dp(6), dp(8));
         setContentView(page);
+        page.requestApplyInsets();
+
         if (!pendingSharedText.isEmpty()) {
             composer.setText(pendingSharedText);
             composer.setSelection(pendingSharedText.length());
@@ -907,13 +1038,224 @@ public final class MainActivity extends Activity {
         scheduleRefresh();
     }
 
+    private LinearLayout buildPickerDrawer() {
+        LinearLayout drawer = column();
+        drawer.setBackgroundColor(WA_TEAL_DARK);
+
+        LinearLayout tabs = row();
+        tabs.setBackgroundColor(WA_INCOMING);
+        tabs.setPadding(dp(8), dp(6), dp(8), dp(6));
+
+        TextView tabEmoji = label("Emoji", 13, WA_TEAL, true);
+        tabEmoji.setPadding(dp(12), dp(6), dp(12), dp(6));
+        tabEmoji.setOnClickListener(v -> switchPickerMode("emoji"));
+
+        TextView tabGif = label("GIFs", 13, WA_TEAL, true);
+        tabGif.setPadding(dp(12), dp(6), dp(12), dp(6));
+        tabGif.setOnClickListener(v -> switchPickerMode("gif"));
+
+        TextView tabSticker = label("Stickers", 13, WA_TEAL, true);
+        tabSticker.setPadding(dp(12), dp(6), dp(12), dp(6));
+        tabSticker.setOnClickListener(v -> switchPickerMode("sticker"));
+
+        tabs.addView(tabEmoji);
+        tabs.addView(tabGif);
+        tabs.addView(tabSticker);
+        tabs.addView(new View(this), new LinearLayout.LayoutParams(0, dp(1), 1));
+
+        TextView closeBtn = label("✕", 16, WA_MUTED, true);
+        closeBtn.setPadding(dp(12), dp(4), dp(12), dp(4));
+        closeBtn.setOnClickListener(v -> drawer.setVisibility(View.GONE));
+        tabs.addView(closeBtn);
+        drawer.addView(tabs);
+
+        mediaSearchRow = row();
+        mediaSearchRow.setPadding(dp(10), dp(4), dp(10), dp(4));
+        mediaSearchRow.setVisibility(View.GONE);
+        mediaSearchInput = field("Search GIPHY…", InputType.TYPE_CLASS_TEXT, 50);
+        LinearLayout.LayoutParams sLp = new LinearLayout.LayoutParams(0, -2, 1);
+        sLp.rightMargin = dp(8);
+        mediaSearchRow.addView(mediaSearchInput, sLp);
+        Button goBtn = waButton("Search", true, () -> loadGiphyMedia(activePickerMode, value(mediaSearchInput)));
+        mediaSearchRow.addView(goBtn);
+        drawer.addView(mediaSearchRow);
+
+        ScrollView pickerScroll = new ScrollView(this);
+        pickerBody = column();
+        pickerBody.setPadding(dp(8), dp(6), dp(8), dp(8));
+        pickerScroll.addView(pickerBody);
+        drawer.addView(pickerScroll, new LinearLayout.LayoutParams(-1, 0, 1));
+
+        return drawer;
+    }
+
+    private void togglePicker(String mode) {
+        if (pickerDrawer == null) return;
+        hideKeyboard();
+        if (pickerDrawer.getVisibility() == View.VISIBLE && mode.equals(activePickerMode)) {
+            pickerDrawer.setVisibility(View.GONE);
+            return;
+        }
+        pickerDrawer.setVisibility(View.VISIBLE);
+        switchPickerMode(mode);
+    }
+
+    private void switchPickerMode(String mode) {
+        activePickerMode = mode;
+        if ("emoji".equals(mode)) {
+            mediaSearchRow.setVisibility(View.GONE);
+            renderEmojiGrid();
+        } else {
+            mediaSearchRow.setVisibility(View.VISIBLE);
+            mediaSearchInput.setHint("sticker".equals(mode) ? "Search stickers…" : "Search GIFs…");
+            loadGiphyMedia(mode, value(mediaSearchInput));
+        }
+    }
+
+    private void renderEmojiGrid() {
+        pickerBody.removeAllViews();
+        // Category bar
+        LinearLayout catRow = row();
+        catRow.setPadding(0, 0, 0, dp(6));
+        for (int i = 0; i < EMOJI_CATS.length; i++) {
+            final int idx = i;
+            TextView chip = label(EMOJI_CATS[i][0], 12, i == activeEmojiCat ? WHITE : WA_TEAL, true);
+            chip.setBackground(shape(i == activeEmojiCat ? WA_TEAL : WA_TEAL_LIGHT, 10));
+            chip.setPadding(dp(8), dp(4), dp(8), dp(4));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
+            lp.rightMargin = dp(5);
+            chip.setOnClickListener(v -> { activeEmojiCat = idx; renderEmojiGrid(); });
+            catRow.addView(chip, lp);
+        }
+        android.widget.HorizontalScrollView hScroll = new android.widget.HorizontalScrollView(this);
+        hScroll.setHorizontalScrollBarEnabled(false);
+        hScroll.addView(catRow);
+        pickerBody.addView(hScroll);
+
+        // Parse grapheme clusters safely (supports surrogate pairs & variation selectors / ZWJ)
+        String raw = EMOJI_CATS[activeEmojiCat][1];
+        java.text.BreakIterator it = java.text.BreakIterator.getCharacterInstance();
+        it.setText(raw);
+        java.util.List<String> list = new java.util.ArrayList<>();
+        int start = it.first();
+        for (int end = it.next(); end != java.text.BreakIterator.DONE; start = end, end = it.next()) {
+            list.add(raw.substring(start, end));
+        }
+
+        int cols = 7;
+        LinearLayout currentRow = null;
+        for (int i = 0; i < list.size(); i++) {
+            if (i % cols == 0) {
+                currentRow = row();
+                pickerBody.addView(currentRow);
+            }
+            final String emoji = list.get(i);
+            TextView cell = new TextView(this);
+            cell.setText(emoji);
+            cell.setTextSize(24);
+            cell.setGravity(Gravity.CENTER);
+            cell.setPadding(0, dp(6), 0, dp(6));
+            cell.setOnClickListener(v -> { if (composer != null) composer.append(emoji); });
+            currentRow.addView(cell, new LinearLayout.LayoutParams(0, -2, 1));
+        }
+    }
+
+    private void loadGiphyMedia(String mode, String query) {
+        pickerBody.removeAllViews();
+        pickerBody.addView(label("Loading " + ("sticker".equals(mode) ? "stickers…" : "GIFs…"), 14, WA_MUTED));
+        requests.execute(() -> {
+            HttpsURLConnection conn = null;
+            try {
+                if (cachedGiphyKey.isEmpty()) {
+                    JSONObject media = api.request("GET", "media", null);
+                    cachedGiphyKey = media.optString("apiKey", "");
+                }
+                if (cachedGiphyKey.isEmpty()) throw new Exception("GIPHY is not configured on the server.");
+                String type = "sticker".equals(mode) ? "stickers" : "gifs";
+                String endpoint = query.isEmpty() ? "trending" : "search";
+                String url = "https://api.giphy.com/v1/" + type + "/" + endpoint
+                    + "?api_key=" + URLEncoder.encode(cachedGiphyKey, "UTF-8")
+                    + "&limit=18&rating=pg-13"
+                    + (query.isEmpty() ? "" : "&q=" + URLEncoder.encode(query, "UTF-8"));
+                conn = (HttpsURLConnection) URI.create(url).toURL().openConnection();
+                conn.setConnectTimeout(8000);
+                conn.setReadTimeout(10000);
+                if (conn.getResponseCode() != 200) throw new Exception("GIPHY request failed.");
+                var out = new ByteArrayOutputStream();
+                byte[] buf = new byte[8192];
+                int n;
+                try (InputStream in = conn.getInputStream()) {
+                    while ((n = in.read(buf)) != -1) out.write(buf, 0, n);
+                }
+                JSONObject payload = new JSONObject(new String(out.toByteArray(), StandardCharsets.UTF_8));
+                JSONArray items = payload.optJSONArray("data");
+                main.post(() -> {
+                    if (!destroyed && roomId != null && mode.equals(activePickerMode)) renderGiphyGrid(items);
+                });
+            } catch (Exception err) {
+                main.post(() -> {
+                    if (destroyed || pickerBody == null) return;
+                    pickerBody.removeAllViews();
+                    pickerBody.addView(label(err.getMessage(), 14, WA_DANGER));
+                });
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
+        });
+    }
+
+    private void renderGiphyGrid(JSONArray items) {
+        pickerBody.removeAllViews();
+        if (items == null || items.length() == 0) {
+            pickerBody.addView(label("No results found.", 14, WA_MUTED));
+            return;
+        }
+        int cols = 3;
+        LinearLayout gridRow = null;
+        int added = 0;
+        for (int i = 0; i < items.length(); i++) {
+            JSONObject obj = items.optJSONObject(i);
+            if (obj == null) continue;
+            JSONObject images = obj.optJSONObject("images");
+            if (images == null) continue;
+            String preview = images.optJSONObject("fixed_width_small") != null
+                ? images.optJSONObject("fixed_width_small").optString("url") : "";
+            String full = images.optJSONObject("fixed_height") != null
+                ? images.optJSONObject("fixed_height").optString("url") : preview;
+            if (preview.isEmpty() || full.isEmpty()) continue;
+
+            if (added % cols == 0) {
+                gridRow = row();
+                pickerBody.addView(gridRow);
+            }
+            ImageView iv = new ImageView(this);
+            iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            iv.setBackgroundColor(0xfff0f2f5);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(96), 1);
+            lp.setMargins(dp(3), dp(3), dp(3), dp(3));
+            iv.setOnClickListener(v -> sendMedia(full));
+            gridRow.addView(iv, lp);
+            MediaLoader.load(iv, preview);
+            added++;
+        }
+    }
+
+    private void sendMedia(String gifUrl) {
+        if (roomId == null) return;
+        String code = roomId;
+        String key = roomAdminKey;
+        if (pickerDrawer != null) pickerDrawer.setVisibility(View.GONE);
+        run(() -> api.request("POST", "rooms/" + code + "/messages", json("kind", "gif", "gifUrl", gifUrl, "text", ""), key),
+            res -> { rendered = ""; refreshChat(); }, this::showErrorToast);
+    }
+
     private void scheduleRefresh() {
         main.removeCallbacks(refresh);
         if (visible && roomId != null) main.post(refresh);
     }
 
     private void refreshChat() {
-        if (busy || refreshing || roomId == null) return;
+        if (refreshing || roomId == null) return;
         refreshing = true;
         String code = roomId;
         String key = roomAdminKey;
@@ -923,12 +1265,12 @@ public final class MainActivity extends Activity {
                 JSONObject data = api.request("GET", "rooms/" + code, null, key);
                 main.post(() -> {
                     refreshing = false;
-                    if (!destroyed && viewVersion == version) displayThread(data);
+                    if (!destroyed && viewVersion == version && roomId != null) displayThread(data);
                 });
             } catch (Exception error) {
                 main.post(() -> {
                     refreshing = false;
-                    if (destroyed || viewVersion != version) return;
+                    if (destroyed || viewVersion != version || roomId == null) return;
                     if (error instanceof HuskyApi.ApiException apiError && (apiError.status == 404 || apiError.status == 403)) {
                         toast(error.getMessage());
                         showRooms();
@@ -949,6 +1291,9 @@ public final class MainActivity extends Activity {
         myRole = mem.optString("role", "member");
         amCreator = mem.optBoolean("isCreator");
         myDisplayName = mem.optString("displayName", myDisplayName);
+        if (settingsActionBtn != null) {
+            settingsActionBtn.setVisibility("admin".equals(myRole) ? View.VISIBLE : View.GONE);
+        }
 
         JSONArray membersArr = data.optJSONArray("members");
         int totalMembers = membersArr == null ? 0 : membersArr.length();
@@ -975,7 +1320,19 @@ public final class MainActivity extends Activity {
         JSONArray entries = data.optJSONArray("messages");
         String snapshot = entries == null ? "[]" : entries.toString();
         if (snapshot.equals(rendered)) return;
+        boolean wasEmpty = rendered.isEmpty();
         rendered = snapshot;
+        if (entries != null && entries.length() > 0) {
+            JSONObject last = entries.optJSONObject(entries.length() - 1);
+            if (last != null) {
+                String msgKey = roomId + ":" + last.optLong("id");
+                if (!wasEmpty && !msgKey.equals(lastNotifiedMsgKey)
+                    && !last.optBoolean("isMine") && !"event".equals(last.optString("kind"))) {
+                    playNotificationSound();
+                }
+                lastNotifiedMsgKey = msgKey;
+            }
+        }
 
         Map<Long, JSONObject> byId = new HashMap<>();
         if (entries != null) {
@@ -998,6 +1355,7 @@ public final class MainActivity extends Activity {
             lp.gravity = Gravity.CENTER_HORIZONTAL;
             messages.addView(empty, lp);
         } else {
+            int touchSlop = ViewConfiguration.get(this).getScaledTouchSlop();
             for (int i = 0; i < entries.length(); i++) {
                 JSONObject message = entries.optJSONObject(i);
                 if (message == null) continue;
@@ -1035,16 +1393,32 @@ public final class MainActivity extends Activity {
                     quote.setBackground(shape(0x14000000, 8));
                     quote.setPadding(dp(8), dp(4), dp(8), dp(4));
                     quote.addView(label(parent.optString("displayName", "Member"), 11, WA_TEAL, true));
-                    quote.addView(label(parent.optString("text", "Media"), 12, WA_MUTED));
+                    String parentText = "gif".equals(parent.optString("kind")) ? "GIF / Sticker" : parent.optString("text", "");
+                    quote.addView(label(parentText, 12, WA_MUTED));
                     bubble.addView(quote);
                     bubble.addView(space(3));
                 }
 
-                String bodyText = "text".equals(kind) ? message.optString("text")
-                    : ("gif".equals(kind) ? "[GIF] " + message.optString("text", "") : "[Media]");
-                bubble.addView(label(bodyText, 15, WA_INK));
+                if ("gif".equals(kind)) {
+                    String gifUrl = message.optString("gifUrl", "");
+                    if (gifUrl.startsWith("https://")) {
+                        ImageView img = new ImageView(this);
+                        img.setScaleType(ImageView.ScaleType.FIT_CENTER);
+                        img.setAdjustViewBounds(true);
+                        LinearLayout.LayoutParams imgLp = new LinearLayout.LayoutParams(dp(190), dp(140));
+                        bubble.addView(img, imgLp);
+                        MediaLoader.load(img, gifUrl);
+                    }
+                    String caption = message.optString("text", "");
+                    if (!caption.isEmpty()) bubble.addView(label(caption, 14, WA_INK));
+                } else {
+                    TextView msgTv = label(message.optString("text"), 15, WA_INK);
+                    Linkify.addLinks(msgTv, Linkify.WEB_URLS);
+                    msgTv.setLinkTextColor(0xff53bdeb);
+                    msgTv.setMovementMethod(LinkMovementMethod.getInstance());
+                    bubble.addView(msgTv);
+                }
 
-                // Reactions row
                 JSONArray reactions = message.optJSONArray("reactions");
                 if (reactions != null && reactions.length() > 0) {
                     LinearLayout reactRow = row();
@@ -1072,8 +1446,7 @@ public final class MainActivity extends Activity {
                     bubble.addView(time);
                 }
 
-                bubble.setOnClickListener(v -> showMessageActions(message));
-                bubble.setOnLongClickListener(v -> { showMessageActions(message); return true; });
+                attachWhatsAppSwipeAndHold(bubble, message, touchSlop);
                 messages.addView(bubble);
             }
         }
@@ -1081,6 +1454,87 @@ public final class MainActivity extends Activity {
             if (nearBottom) thread.fullScroll(View.FOCUS_DOWN);
             else thread.scrollTo(0, scrollPosition);
         });
+    }
+
+    private void attachWhatsAppSwipeAndHold(View bubble, JSONObject message, int touchSlop) {
+        bubble.setOnClickListener(v -> showQuickReactionBar(message));
+        bubble.setOnLongClickListener(v -> { showMessageActions(message); return true; });
+        bubble.setOnTouchListener(new View.OnTouchListener() {
+            float downX, downY;
+            boolean swiping, buzzed;
+
+            @Override public boolean onTouch(View v, MotionEvent ev) {
+                switch (ev.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN -> {
+                        downX = ev.getRawX();
+                        downY = ev.getRawY();
+                        swiping = false;
+                        buzzed = false;
+                    }
+                    case MotionEvent.ACTION_MOVE -> {
+                        float dx = ev.getRawX() - downX;
+                        float dy = ev.getRawY() - downY;
+                        if (!swiping && dx > touchSlop && Math.abs(dx) > Math.abs(dy) * 1.4f) {
+                            swiping = true;
+                            v.getParent().requestDisallowInterceptTouchEvent(true);
+                        }
+                        if (swiping) {
+                            float tx = Math.max(0f, Math.min(dp(64), dx));
+                            v.setTranslationX(tx);
+                            if (!buzzed && tx >= dp(40)) {
+                                buzzed = true;
+                                v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                            }
+                            return true;
+                        }
+                    }
+                    case MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        if (swiping) {
+                            boolean trigger = v.getTranslationX() >= dp(40);
+                            v.animate().translationX(0f).setDuration(140).start();
+                            v.getParent().requestDisallowInterceptTouchEvent(false);
+                            if (trigger && ev.getActionMasked() == MotionEvent.ACTION_UP) {
+                                startReply(message);
+                            }
+                            return true;
+                        }
+                    }
+                }
+                return false;
+            }
+        });
+    }
+
+    private void startReply(JSONObject message) {
+        replyToId = message.optLong("id");
+        String preview = "gif".equals(message.optString("kind")) ? "GIF / Sticker" : message.optString("text", "");
+        replyBannerText.setText("Replying to " + message.optString("displayName", "Member") + ": " + preview);
+        replyBanner.setVisibility(View.VISIBLE);
+        if (composer != null) {
+            composer.requestFocus();
+            InputMethodManager imm = getSystemService(InputMethodManager.class);
+            if (imm != null) imm.showSoftInput(composer, InputMethodManager.SHOW_IMPLICIT);
+        }
+    }
+
+    private void showQuickReactionBar(JSONObject message) {
+        long msgId = message.optLong("id");
+        LinearLayout reactBar = row();
+        reactBar.setGravity(Gravity.CENTER_HORIZONTAL);
+        reactBar.setPadding(dp(12), dp(14), dp(12), dp(14));
+        AlertDialog dialog = new AlertDialog.Builder(this).setView(reactBar).create();
+        for (String emoji : REACTIONS) {
+            TextView btn = new TextView(this);
+            btn.setText(emoji);
+            btn.setTextSize(26);
+            btn.setPadding(dp(8), dp(6), dp(8), dp(6));
+            btn.setOnClickListener(v -> {
+                dialog.dismiss();
+                toggleReaction(msgId, emoji);
+            });
+            reactBar.addView(btn);
+        }
+        dialog.show();
     }
 
     private void showMessageActions(JSONObject message) {
@@ -1092,36 +1546,11 @@ public final class MainActivity extends Activity {
         LinearLayout sheet = column();
         sheet.setPadding(dp(16), dp(10), dp(16), dp(8));
 
-        // Quick reaction bar
-        LinearLayout reactBar = row();
-        reactBar.setGravity(Gravity.CENTER_HORIZONTAL);
         AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Message options").setView(sheet)
             .setNegativeButton("Close", null).create();
 
-        for (String emoji : REACTIONS) {
-            TextView btn = new TextView(this);
-            btn.setText(emoji);
-            btn.setTextSize(22);
-            btn.setPadding(dp(8), dp(6), dp(8), dp(6));
-            btn.setOnClickListener(v -> {
-                dialog.dismiss();
-                toggleReaction(msgId, emoji);
-            });
-            reactBar.addView(btn);
-        }
-        sheet.addView(reactBar);
-        sheet.addView(space(8));
-        sheet.addView(waButton("Reply", true, () -> {
-            dialog.dismiss();
-            replyToId = msgId;
-            replyToPreview = message.optString("displayName", "Member") + ": " + message.optString("text", "");
-            replyBannerText.setText("Replying to " + replyToPreview);
-            replyBanner.setVisibility(View.VISIBLE);
-            composer.requestFocus();
-        }));
         if (mine && "text".equals(message.optString("kind", "text"))) {
-            sheet.addView(space(6));
-            sheet.addView(waButton("Edit message", false, () -> {
+            sheet.addView(waButton("Edit message", true, () -> {
                 dialog.dismiss();
                 showEditMessageDialog(msgId, message.optString("text", ""));
             }));
@@ -1155,6 +1584,9 @@ public final class MainActivity extends Activity {
                 }));
             }
         }
+        if (sheet.getChildCount() == 0) {
+            sheet.addView(label("No actions available for this message.", 14, WA_MUTED));
+        }
         dialog.show();
     }
 
@@ -1184,18 +1616,7 @@ public final class MainActivity extends Activity {
 
     private void clearReply() {
         replyToId = 0;
-        replyToPreview = "";
         if (replyBanner != null) replyBanner.setVisibility(View.GONE);
-    }
-
-    private void showQuickEmojiPicker() {
-        String[] quick = {"😀", "😂", "❤️", "👍", "🙏", "🎉", "🔥", "😮", "😢", "😎", "🥳", "🤝"};
-        new AlertDialog.Builder(this)
-            .setTitle("Insert emoji")
-            .setItems(quick, (d, idx) -> {
-                if (composer != null) composer.append(quick[idx]);
-            })
-            .show();
     }
 
     private void showRenameDialog() {
@@ -1321,21 +1742,25 @@ public final class MainActivity extends Activity {
         String rules = room != null ? room.optString("rules", "") : "";
         String msg = "Room code: " + roomId
             + (room != null ? "\nCreated by: " + room.optString("creatorName") : "")
+            + "\nYour role: " + ("admin".equals(myRole) ? "ADMIN" : "GUEST")
             + "\nAccess: " + (room != null && room.optBoolean("hasPassword") ? "Password protected" : "Open room")
             + (desc.isEmpty() ? "" : "\n\nDescription:\n" + desc)
             + (rules.isEmpty() ? "" : "\n\nRules:\n" + rules);
-        new AlertDialog.Builder(this)
+        AlertDialog.Builder b = new AlertDialog.Builder(this)
             .setTitle(title)
             .setMessage(msg)
             .setPositiveButton("Copy code", (d, w) -> copyText("Room code", roomId))
-            .setNegativeButton("Close", null)
-            .show();
+            .setNegativeButton("Close", null);
+        if ("admin".equals(myRole)) {
+            b.setNeutralButton("Room settings", (d, w) -> showRoomSettingsDialog());
+        }
+        b.show();
     }
 
     private void showRoomSettingsDialog() {
         JSONObject room = currentThread != null ? currentThread.optJSONObject("room") : null;
         LinearLayout form = column();
-        form.setPadding(dp(16), dp(8), dp(16), dp(4));
+        form.setPadding(dp(16), dp(8), dp(16), dp(8));
         EditText name = field("Room name", InputType.TYPE_CLASS_TEXT, 48);
         if (room != null) name.setText(room.optString("name", ""));
         EditText desc = field("Description", InputType.TYPE_CLASS_TEXT, 180);
@@ -1352,6 +1777,19 @@ public final class MainActivity extends Activity {
         form.addView(rules);
         form.addView(expiry);
         form.addView(newPass);
+
+        if (currentThread != null) {
+            JSONArray activity = currentThread.optJSONArray("activity");
+            if (activity != null && activity.length() > 0) {
+                form.addView(space(10));
+                form.addView(label("Recent admin activity", 13, WA_TEAL, true));
+                int max = Math.min(8, activity.length());
+                for (int i = activity.length() - 1; i >= activity.length() - max; i--) {
+                    JSONObject item = activity.optJSONObject(i);
+                    if (item != null) form.addView(label("• " + item.optString("text"), 12, WA_MUTED));
+                }
+            }
+        }
 
         ScrollView scroll = new ScrollView(this);
         scroll.addView(form);
@@ -1449,10 +1887,22 @@ public final class MainActivity extends Activity {
     private void showSettings() {
         simpleScreen("Settings", signedInAccount ? "@" + username + " · Permanent username" : "Guest session");
         LinearLayout card = column();
-        card.setBackground(shape(WHITE, 16));
+        card.setBackground(shape(WA_INCOMING, 16));
         card.setPadding(dp(16), dp(16), dp(16), dp(16));
-        card.addView(label("Android chat screens block screenshots. Shared invites contain the room code and link.", 14, WA_MUTED));
-        card.addView(space(12));
+        card.addView(label("Manage your Husky account, notifications, updates, and privacy preferences.", 14, WA_MUTED));
+        card.addView(space(10));
+        CheckBox notifToggle = new CheckBox(this);
+        notifToggle.setText("Message notification alerts");
+        notifToggle.setTextColor(WA_INK);
+        notifToggle.setChecked(getPreferences(MODE_PRIVATE).getBoolean("notif_enabled", true));
+        notifToggle.setOnCheckedChangeListener((btn, checked) -> {
+            getPreferences(MODE_PRIVATE).edit().putBoolean("notif_enabled", checked).apply();
+            toast(checked ? "Message notifications enabled." : "Message notifications muted.");
+        });
+        card.addView(notifToggle);
+        card.addView(space(6));
+        card.addView(waButton("Notification sound", false, this::pickNotificationSound));
+        card.addView(space(8));
         card.addView(waButton("Check for updates", false, () -> checkForUpdates(false)));
         card.addView(space(8));
         card.addView(waButton("Privacy & safety", false, this::showPolicyMenu));
@@ -1467,6 +1917,37 @@ public final class MainActivity extends Activity {
         card.addView(space(8));
         card.addView(waButton("Back to chats", true, () -> { if (!busy) showRooms(); }));
         root.addView(card);
+    }
+
+    private void pickNotificationSound() {
+        String saved = getPreferences(MODE_PRIVATE).getString("notif_sound_uri", null);
+        Uri current = saved == null
+            ? RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+            : (saved.isEmpty() ? null : Uri.parse(saved));
+        Intent intent = new Intent(RingtoneManager.ACTION_RINGTONE_PICKER)
+            .putExtra(RingtoneManager.EXTRA_RINGTONE_TYPE, RingtoneManager.TYPE_NOTIFICATION)
+            .putExtra(RingtoneManager.EXTRA_RINGTONE_TITLE, "Select notification sound")
+            .putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_SILENT, true)
+            .putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_DEFAULT, true)
+            .putExtra(RingtoneManager.EXTRA_RINGTONE_EXISTING_URI, current);
+        try {
+            startActivityForResult(intent, REQ_RINGTONE);
+        } catch (ActivityNotFoundException e) {
+            toast("No sound picker available on this device.");
+        }
+    }
+
+    private void playNotificationSound() {
+        if (!getPreferences(MODE_PRIVATE).getBoolean("notif_enabled", true)) return;
+        try {
+            String saved = getPreferences(MODE_PRIVATE).getString("notif_sound_uri", null);
+            Uri uri = saved == null
+                ? RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+                : (saved.isEmpty() ? null : Uri.parse(saved));
+            if (uri == null) return;
+            Ringtone r = RingtoneManager.getRingtone(this, uri);
+            if (r != null) r.play();
+        } catch (Exception ignored) {}
     }
 
     private void signOut() {
@@ -1562,46 +2043,6 @@ public final class MainActivity extends Activity {
         }
     }
 
-    // =========================================================================
-    // UI HELPERS
-    // =========================================================================
-    private void simpleScreen(String title, String detail) {
-        viewVersion++;
-        showingAccountForm = false;
-        hideKeyboard();
-
-        LinearLayout page = column();
-        page.setBackgroundColor(WA_WALLPAPER);
-        page.setOnApplyWindowInsetsListener((view, insets) -> {
-            var bars = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
-            var keyboard = insets.getInsets(WindowInsets.Type.ime());
-            view.setPadding(bars.left, 0, bars.right, Math.max(bars.bottom, keyboard.bottom));
-            return WindowInsets.CONSUMED;
-        });
-
-        LinearLayout header = column();
-        header.setBackgroundColor(WA_TEAL);
-        header.setOnApplyWindowInsetsListener((v, insets) -> {
-            var bars = insets.getInsets(WindowInsets.Type.statusBars() | WindowInsets.Type.displayCutout());
-            v.setPadding(dp(18), dp(14) + bars.top, dp(18), dp(14));
-            return insets;
-        });
-        header.addView(label(title, 22, WHITE, true));
-        if (!detail.isEmpty()) header.addView(label(detail, 13, 0xffd9fdd3));
-        page.addView(header);
-
-        ScrollView scroll = new ScrollView(this);
-        scroll.setFillViewport(true);
-        root = column();
-        root.setPadding(dp(16), dp(14), dp(16), dp(16));
-        status = label("", 13, WA_DANGER);
-        status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        root.addView(status);
-        scroll.addView(root);
-        page.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
-        setContentView(page);
-    }
-
     private void checkForUpdates(boolean silent) {
         if (silent && checkedUpdates) return;
         checkedUpdates = true;
@@ -1686,6 +2127,49 @@ public final class MainActivity extends Activity {
         }
     }
 
+    // =========================================================================
+    // UI HELPERS
+    // =========================================================================
+    private void applyEdgeToEdgeInsets(View outer, View topBar, int padL, int padT, int padR, int padB) {
+        topBar.setPadding(dp(padL), dp(padT), dp(padR), dp(padB));
+        outer.setOnApplyWindowInsetsListener((view, insets) -> {
+            var bars = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+            var keyboard = insets.getInsets(WindowInsets.Type.ime());
+            topBar.setPadding(dp(padL), dp(padT) + bars.top, dp(padR), dp(padB));
+            view.setPadding(bars.left, 0, bars.right, Math.max(bars.bottom, keyboard.bottom));
+            return WindowInsets.CONSUMED;
+        });
+    }
+
+    private void simpleScreen(String title, String detail) {
+        viewVersion++;
+        showingAccountForm = false;
+        hideKeyboard();
+
+        LinearLayout page = column();
+        page.setBackgroundColor(WA_WALLPAPER);
+
+        LinearLayout header = column();
+        header.setBackgroundColor(WA_TEAL);
+        header.addView(label(title, 22, WHITE, true));
+        if (!detail.isEmpty()) header.addView(label(detail, 13, 0xffd9fdd3));
+        page.addView(header);
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        root = column();
+        root.setPadding(dp(16), dp(14), dp(16), dp(16));
+        status = label("", 13, WA_DANGER);
+        status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        root.addView(status);
+        scroll.addView(root);
+        page.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+
+        applyEdgeToEdgeInsets(page, header, 18, 14, 18, 14);
+        setContentView(page);
+        page.requestApplyInsets();
+    }
+
     private void hideKeyboard() {
         View focus = getCurrentFocus();
         if (focus != null) {
@@ -1701,7 +2185,7 @@ public final class MainActivity extends Activity {
         btn.setTextColor(WHITE);
         btn.setGravity(Gravity.CENTER);
         btn.setContentDescription(desc);
-        btn.setPadding(dp(10), dp(8), dp(10), dp(8));
+        btn.setPadding(dp(9), dp(8), dp(9), dp(8));
         btn.setOnClickListener(v -> action.run());
         return btn;
     }
@@ -1714,7 +2198,7 @@ public final class MainActivity extends Activity {
         btn.setTextColor(WHITE);
         btn.setGravity(Gravity.CENTER);
         btn.setContentDescription("More options");
-        btn.setPadding(dp(10), dp(8), dp(12), dp(8));
+        btn.setPadding(dp(8), dp(8), dp(10), dp(8));
         btn.setOnClickListener(onClick::accept);
         return btn;
     }
@@ -1771,7 +2255,7 @@ public final class MainActivity extends Activity {
         view.setTextSize(15);
         view.setPadding(dp(13), dp(9), dp(13), dp(9));
         view.setMinHeight(dp(46));
-        view.setBackground(shape(0xfff5f7f8, 12));
+        view.setBackground(shape(WA_INCOMING, 12));
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
         params.topMargin = dp(8);
         view.setLayoutParams(params);
