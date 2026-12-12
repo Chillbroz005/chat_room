@@ -26,6 +26,7 @@ import android.os.Bundle;
 import android.os.CancellationSignal;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.Settings;
 import android.text.Editable;
 import android.text.InputFilter;
 import android.text.InputType;
@@ -154,15 +155,25 @@ public final class MainActivity extends Activity {
         return true;
     }
 
+    private int cHome() { return isDarkMode() ? 0xff0b1014 : Color.WHITE; }
+    private int cHomeSearch() { return isDarkMode() ? 0xff23282c : 0xfff0f2f5; }
+    private int cHomeMuted() { return isDarkMode() ? 0xffadb5bb : 0xff52616b; }
+    private int cNavPill() { return isDarkMode() ? 0xff073e30 : 0xffd6f9d9; }
+    private int cNavIcon() { return isDarkMode() ? 0xffb5ffca : 0xff075e45; }
+
     private int cBg() { return isDarkMode() ? 0xff0b141a : 0xffefeae2; }
     private int cBar() { return isDarkMode() ? 0xff0b141a : 0xff008069; }
     private int cCard() { return isDarkMode() ? 0xff202c33 : Color.WHITE; }
     private int cOutgoing() { return isDarkMode() ? 0xff005c4b : 0xffd9fdd3; }
     private int cEvent() { return isDarkMode() ? 0xff182229 : 0xffe1f3fb; }
     private int cInk() { return isDarkMode() ? 0xffe9edef : 0xff111b21; }
-    private int cMuted() { return isDarkMode() ? 0xff8696a0 : 0xff667781; }
+    private int cMuted() { return isDarkMode() ? 0xffc2ccd2 : 0xff4d5d67; }
     private int cDivider() { return isDarkMode() ? 0xff1f2c34 : 0xffe9edef; }
-    private int cHeaderSub() { return isDarkMode() ? 0xff8696a0 : 0xffd9fdd3; }
+    private int cHeaderSub() { return isDarkMode() ? 0xffc2ccd2 : 0xffd9fdd3; }
+    private int cAccent() { return isDarkMode() ? 0xff4adba8 : 0xff006b55; }
+    private int cDanger() { return isDarkMode() ? 0xffffa5ae : 0xffa32438; }
+    private int cDangerSurface() { return isDarkMode() ? 0xff401d26 : 0xfffff2f2; }
+    private int cLink() { return isDarkMode() ? 0xff8ed5ff : 0xff005a8d; }
 
     private String userAvatar = "";
     private String username = "";
@@ -174,12 +185,18 @@ public final class MainActivity extends Activity {
     private String myDisplayName = "";
     private long replyToId = 0;
     private String rendered = "";
+    private final Map<Long, View> messageViews = new HashMap<>();
+    private final Map<Long, String> messageViewKeys = new HashMap<>();
+    private View pendingSendView;
+    private boolean sending;
+    private long messageMutationVersion;
     private JSONObject currentThread;
     private JSONArray cachedRooms = new JSONArray();
     private String roomFilter = "";
     private int activeRoomTab = 0; // 0 = All Rooms, 1 = My Rooms, 2 = Archived
     private long lastArchiveTapMs = 0;
     private String pendingSharedText = "";
+    private String pendingNotificationRoom = "";
     private boolean busy;
     private boolean refreshing;
     private boolean visible;
@@ -188,13 +205,15 @@ public final class MainActivity extends Activity {
     private boolean appUnlocked;
     private boolean wasBackgrounded;
     private static final int REQ_RINGTONE = 901;
-    private String lastNotifiedMsgKey = "";
+    private final Set<Long> notificationMessageIds = new HashSet<>();
+    private boolean notificationBaselineReady;
+    private Ringtone foregroundAlert;
     private boolean checkedUpdates;
     private int viewVersion;
 
     private final Runnable refresh = new Runnable() {
         @Override public void run() {
-            if (roomId == null) return;
+            if (roomId == null || (!visible && HuskyPush.registered(MainActivity.this, roomId))) return;
             refreshChat();
             main.postDelayed(this, visible ? 4000 : 7000);
         }
@@ -243,7 +262,10 @@ public final class MainActivity extends Activity {
             Uri uri = data.getParcelableExtra(RingtoneManager.EXTRA_RINGTONE_PICKED_URI);
             getPreferences(MODE_PRIVATE).edit()
                 .putString("notif_sound_uri", uri == null ? "" : uri.toString())
+                .putInt("notif_sound_generation", getPreferences(MODE_PRIVATE).getInt("notif_sound_generation", 0) + 1)
                 .apply();
+            ensureMessageChannel();
+            if (uri != null) playNotificationSound();
             toast(uri == null ? "Notification sound set to Silent." : "Notification sound updated.");
         }
     }
@@ -255,6 +277,17 @@ public final class MainActivity extends Activity {
     }
 
     private void handleIncomingIntent(Intent intent) {
+        if (intent != null && intent.hasExtra("notification_room")) {
+            String code = intent.getStringExtra("notification_room");
+            intent.removeExtra("notification_room");
+            if (code != null && code.matches("[A-Z0-9]{6}")) {
+                pendingNotificationRoom = code;
+                if (api != null && root != null && !busy && (!isAppLockEnabled() || appUnlocked)) {
+                    pendingNotificationRoom = "";
+                    if (!code.equals(roomId)) joinRoom(code, "", signedInAccount ? username : "");
+                }
+            }
+        }
         if (intent == null || !Intent.ACTION_SEND.equals(intent.getAction())) return;
         String shared = intent.getStringExtra(Intent.EXTRA_TEXT);
         if (shared == null) {
@@ -278,6 +311,10 @@ public final class MainActivity extends Activity {
     @Override protected void onStart() {
         super.onStart();
         visible = true;
+        HuskyPush.visibleRoom = roomId == null ? "" : roomId;
+        HuskyPush.visibleListener = code -> main.post(() -> {
+            if (visible && code.equals(roomId)) refreshChat();
+        });
         if (wasBackgrounded && isAppLockEnabled()) {
             wasBackgrounded = false;
             appUnlocked = false;
@@ -294,14 +331,17 @@ public final class MainActivity extends Activity {
 
     @Override protected void onStop() {
         visible = false;
+        HuskyPush.visibleRoom = "";
+        HuskyPush.visibleListener = null;
         wasBackgrounded = true;
-        if (roomId == null) main.removeCallbacks(refresh);
+        if (roomId == null || HuskyPush.registered(this, roomId)) main.removeCallbacks(refresh);
         super.onStop();
     }
 
     @Override protected void onDestroy() {
         destroyed = true;
         main.removeCallbacksAndMessages(null);
+        if (foregroundAlert != null) foregroundAlert.stop();
         requests.shutdownNow();
         super.onDestroy();
     }
@@ -510,6 +550,7 @@ public final class MainActivity extends Activity {
     // WHATSAPP-STYLE CHATS LIST (ACTIVE ROOMS)
     // =========================================================================
     private void showRooms() {
+        HuskyPush.clear(this, api);
         roomId = null;
         roomAdminKey = "";
         myRole = "member";
@@ -524,25 +565,27 @@ public final class MainActivity extends Activity {
         hideKeyboard();
 
         FrameLayout frame = new FrameLayout(this);
-        frame.setBackgroundColor(cBg());
+        frame.setBackgroundColor(cHome());
 
         LinearLayout page = column();
         frame.addView(page, new FrameLayout.LayoutParams(-1, -1));
 
         LinearLayout topBar = column();
-        topBar.setBackgroundColor(cBar());
+        topBar.setBackgroundColor(cHome());
 
         LinearLayout headerRow = row();
         LinearLayout titleCol = column();
-        TextView brand = label("Husky", 22, WHITE, true);
+        TextView brand = label("Husky", 28, cInk(), true);
         String homeName = signedInAccount ? "@" + username : (myDisplayName.isEmpty() ? "Guest" : myDisplayName);
-        TextView sub = label(homeName, 12, cMuted());
+        TextView sub = label(homeName, 13, cHomeMuted());
         titleCol.addView(brand);
         titleCol.addView(sub);
         headerRow.addView(titleCol, new LinearLayout.LayoutParams(0, -2, 1));
 
-        TextView joinPill = label("Join", 14, WA_FAB, true);
-        joinPill.setBackground(shape(cCard(), 16));
+        TextView joinPill = label("Join", 14, cAccent(), true);
+        joinPill.setBackground(shape(cHomeSearch(), 20));
+        joinPill.setMinHeight(dp(44));
+        joinPill.setGravity(Gravity.CENTER);
         joinPill.setPadding(dp(14), dp(7), dp(14), dp(7));
         LinearLayout.LayoutParams jpLp = new LinearLayout.LayoutParams(-2, -2);
         jpLp.rightMargin = dp(4);
@@ -572,27 +615,39 @@ public final class MainActivity extends Activity {
             });
             menu.show();
         });
-        homeMenuBtn.setTextSize(24);
+        homeMenuBtn.setTextSize(30);
+        homeMenuBtn.setTextColor(cInk());
         headerRow.addView(homeMenuBtn);
         topBar.addView(headerRow);
 
         // Inline WhatsApp-style Search Box
-        EditText searchInput = field("🔍  Search rooms or code…", InputType.TYPE_CLASS_TEXT, 48);
-        searchInput.setBackground(shape(cCard(), 22));
+        EditText searchInput = field("Search rooms or code", InputType.TYPE_CLASS_TEXT, 48);
+        searchInput.setBackground(shape(cHomeSearch(), 28));
+        searchInput.setTextSize(17);
+        searchInput.setTextColor(cInk());
+        searchInput.setHintTextColor(cHomeMuted());
+        searchInput.setMinHeight(dp(52));
+        searchInput.setPadding(dp(20), dp(10), dp(20), dp(10));
+        android.graphics.drawable.Drawable searchIcon = getDrawable(R.drawable.ic_search_rooms).mutate();
+        searchIcon.setTint(cHomeMuted());
+        searchIcon.setBounds(0, 0, dp(22), dp(22));
+        searchInput.setCompoundDrawablesRelative(searchIcon, null, null, null);
+        searchInput.setCompoundDrawablePadding(dp(12));
+        ((LinearLayout.LayoutParams) searchInput.getLayoutParams()).topMargin = dp(16);
         searchInput.setText(roomFilter);
         topBar.addView(searchInput);
         page.addView(topBar);
 
-        status = label("", 13, WA_DANGER);
+        status = label("", 13, cDanger());
         status.setPadding(dp(16), dp(4), dp(16), dp(2));
         status.setVisibility(View.GONE);
         page.addView(status);
 
         if (!pendingSharedText.isEmpty()) {
             LinearLayout shareHint = row();
-            shareHint.setBackgroundColor(WA_TEAL_LIGHT);
+            shareHint.setBackgroundColor(cCard());
             shareHint.setPadding(dp(14), dp(8), dp(10), dp(8));
-            TextView hintText = label("Shared text ready — tap a room to send it", 13, WA_TEAL, true);
+            TextView hintText = label("Shared text ready — tap a room to send it", 13, cAccent(), true);
             shareHint.addView(hintText, new LinearLayout.LayoutParams(0, -2, 1));
             TextView clearShare = label("✕", 15, cMuted(), true);
             clearShare.setPadding(dp(8), dp(2), dp(8), dp(2));
@@ -603,7 +658,10 @@ public final class MainActivity extends Activity {
 
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
+        scroll.setClipToPadding(false);
+        scroll.setPadding(0, dp(8), 0, 0);
         root = column();
+        root.setPadding(0, 0, 0, dp(88));
         scroll.addView(root);
         page.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
 
@@ -618,17 +676,36 @@ public final class MainActivity extends Activity {
 
         // Bottom Navigation: All Rooms | My Rooms | Archived
         LinearLayout bottomNav = row();
-        bottomNav.setBackgroundColor(WA_TEAL_DARK);
-        bottomNav.setPadding(dp(8), dp(6), dp(8), dp(8));
+        bottomNav.setBackgroundColor(cHome());
+        bottomNav.setPadding(dp(6), dp(8), dp(6), dp(8));
         String[] tabNames = {"All rooms", "My rooms", "Archived"};
         TextView[] tabViews = new TextView[3];
+        LinearLayout[] tabButtons = new LinearLayout[3];
+        ImageView[] tabIcons = new ImageView[3];
+        int[] navIcons = {R.drawable.ic_rooms_nav, R.drawable.ic_my_rooms_nav, R.drawable.ic_archive_nav};
         for (int t = 0; t < 3; t++) {
             final int tabIdx = t;
-            TextView tv = label(tabNames[t], 13, t == activeRoomTab ? WHITE : cMuted(), t == activeRoomTab);
+            LinearLayout tabButton = column();
+            tabButton.setGravity(Gravity.CENTER);
+            tabButton.setMinimumHeight(dp(64));
+            tabButton.setContentDescription(tabNames[t]);
+            tabButton.setSelected(t == activeRoomTab);
+            ImageView icon = new ImageView(this);
+            icon.setImageResource(navIcons[t]);
+            icon.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+            icon.setPadding(dp(15), dp(4), dp(15), dp(4));
+            icon.setImageTintList(ColorStateList.valueOf(t == activeRoomTab ? cNavIcon() : cInk()));
+            icon.setBackground(shape(t == activeRoomTab ? cNavPill() : Color.TRANSPARENT, 18));
+            tabButton.addView(icon, new LinearLayout.LayoutParams(dp(60), dp(32)));
+            TextView tv = label(tabNames[t], 13, cInk(), t == activeRoomTab);
             tv.setGravity(Gravity.CENTER);
-            tv.setPadding(dp(8), dp(10), dp(8), dp(10));
-            tv.setBackground(shape(t == activeRoomTab ? cCard() : Color.TRANSPARENT, 18));
-            tv.setOnClickListener(v -> {
+            tv.setPadding(dp(4), dp(5), dp(4), 0);
+            tv.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            icon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            tabButton.addView(tv);
+            tabButtons[t] = tabButton;
+            tabIcons[t] = icon;
+            tabButton.setOnClickListener(v -> {
                 if (tabIdx == 2) {
                     long nowMs = System.currentTimeMillis();
                     if (activeRoomTab != 2 && nowMs - lastArchiveTapMs > 450) {
@@ -639,35 +716,46 @@ public final class MainActivity extends Activity {
                 }
                 activeRoomTab = tabIdx;
                 for (int k = 0; k < 3; k++) {
-                    tabViews[k].setTextColor(k == activeRoomTab ? WHITE : cMuted());
+                    tabViews[k].setTextColor(cInk());
+                    tabButtons[k].setSelected(k == activeRoomTab);
+                    tabIcons[k].setImageTintList(ColorStateList.valueOf(k == activeRoomTab ? cNavIcon() : cInk()));
                     tabViews[k].setTypeface(k == activeRoomTab ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
-                    tabViews[k].setBackground(shape(k == activeRoomTab ? cCard() : Color.TRANSPARENT, 18));
+                    tabIcons[k].setBackground(shape(k == activeRoomTab ? cNavPill() : Color.TRANSPARENT, 18));
                 }
                 renderRoomsList();
             });
             tabViews[t] = tv;
-            bottomNav.addView(tv, new LinearLayout.LayoutParams(0, -2, 1));
+            bottomNav.addView(tabButton, new LinearLayout.LayoutParams(0, -2, 1));
         }
         page.addView(bottomNav);
 
-        TextView fab = new TextView(this);
-        fab.setText("＋");
-        fab.setTextSize(26);
-        fab.setTextColor(WA_TEAL_DARK);
-        fab.setTypeface(Typeface.DEFAULT_BOLD);
-        fab.setGravity(Gravity.CENTER);
+        ImageView fab = new ImageView(this);
+        fab.setImageResource(R.drawable.ic_create_room);
+        fab.setImageTintList(ColorStateList.valueOf(0xff052e1a));
+        fab.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        fab.setPadding(dp(15), dp(15), dp(15), dp(15));
         fab.setContentDescription("Create room");
-        fab.setBackground(shape(WA_FAB, 16));
+        fab.setBackground(shape(0xff00d665, 17));
         fab.setElevation(dp(6));
         fab.setOnClickListener(v -> { if (!busy) showCreateRoomDialog(); });
-        FrameLayout.LayoutParams fabLp = new FrameLayout.LayoutParams(dp(54), dp(54), Gravity.BOTTOM | Gravity.END);
-        fabLp.setMargins(0, 0, dp(18), dp(68));
+        FrameLayout.LayoutParams fabLp = new FrameLayout.LayoutParams(dp(58), dp(58), Gravity.BOTTOM | Gravity.END);
+        fabLp.setMargins(0, 0, dp(16), dp(96));
         frame.addView(fab, fabLp);
 
-        applyEdgeToEdgeInsets(frame, topBar, dp(16), dp(10), dp(8), dp(10));
+        applyEdgeToEdgeInsets(frame, topBar, 14, 10, 14, 10);
+        getWindow().setStatusBarColor(cHome());
+        getWindow().setNavigationBarColor(cHome());
+        getWindow().getDecorView().setSystemUiVisibility(isDarkMode() ? 0 : View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
         setContentView(frame);
         frame.requestApplyInsets();
-        fetchRooms();
+        if (!pendingNotificationRoom.isEmpty()) {
+            String code = pendingNotificationRoom;
+            pendingNotificationRoom = "";
+            joinRoom(code, "", signedInAccount ? username : "");
+        } else {
+            if (cachedRooms.length() > 0) renderRoomsList();
+            fetchRooms();
+        }
     }
 
     private void fetchRooms() {
@@ -727,8 +815,9 @@ public final class MainActivity extends Activity {
             long expiresAt = room.optLong("expiresAt");
 
             LinearLayout item = row();
-            item.setPadding(dp(14), dp(12), dp(14), dp(12));
-            item.setBackgroundColor(cBg());
+            item.setPadding(dp(14), dp(13), dp(14), dp(13));
+            item.setMinimumHeight(dp(86));
+            item.setBackgroundColor(cHome());
 
             TextView avatar = new TextView(this);
             String initials = name.isEmpty() ? "H" : name.substring(0, 1).toUpperCase(Locale.ROOT);
@@ -738,32 +827,32 @@ public final class MainActivity extends Activity {
             avatar.setTextColor(WHITE);
             avatar.setGravity(Gravity.CENTER);
             int avatarColor = AVATAR_COLORS[Math.abs(code.hashCode()) % AVATAR_COLORS.length];
-            avatar.setBackground(shape(avatarColor, 24));
-            LinearLayout.LayoutParams avLp = new LinearLayout.LayoutParams(dp(48), dp(48));
+            avatar.setBackground(shape(avatarColor, 26));
+            LinearLayout.LayoutParams avLp = new LinearLayout.LayoutParams(dp(52), dp(52));
             avLp.rightMargin = dp(12);
             item.addView(avatar, avLp);
 
             LinearLayout mid = column();
             String titleLine = name + (locked ? "  🔒" : "");
-            TextView nameView = label(titleLine, 16, cInk(), true);
-            nameView.setSingleLine();
-            nameView.setEllipsize(TextUtils.TruncateAt.END);
+            TextView nameView = label(titleLine, 17, cInk(), true);
+            nameView.setSingleLine(false);
             mid.addView(nameView);
 
             String meta = (isYourRoom ? "Your room · " : "By " + creator + " · ")
                 + onlineCount + "/" + membersCount + " online";
-            TextView metaView = label(meta, 13, cMuted());
-            metaView.setSingleLine();
-            metaView.setEllipsize(TextUtils.TruncateAt.END);
+            TextView metaView = label(meta, 14, cHomeMuted());
+            metaView.setPadding(0, dp(4), 0, 0);
+            metaView.setSingleLine(false);
             mid.addView(metaView);
             item.addView(mid, new LinearLayout.LayoutParams(0, -2, 1));
 
             LinearLayout right = column();
             right.setGravity(Gravity.END);
-            right.addView(label(formatExpiryShort(expiresAt), 11, cMuted()));
-            TextView codePill = label(code, 11, WA_TEAL, true);
-            codePill.setBackground(shape(WA_TEAL_LIGHT, 8));
-            codePill.setPadding(dp(7), dp(2), dp(7), dp(2));
+            right.setPadding(dp(12), 0, 0, 0);
+            right.addView(label(formatExpiryShort(expiresAt), 12, cHomeMuted()));
+            TextView codePill = label(code, 11, cAccent(), true);
+            codePill.setBackgroundColor(Color.TRANSPARENT);
+            codePill.setPadding(0, dp(5), 0, 0);
             right.addView(codePill);
             item.addView(right);
 
@@ -936,6 +1025,9 @@ public final class MainActivity extends Activity {
             return;
         }
         roomId = room.optString("id");
+        HuskyPush.visibleRoom = roomId;
+        getPreferences(MODE_PRIVATE).edit().putString("push_account_key", accountKey()).apply();
+        HuskyPush.activate(this, api, roomId);
         JSONObject mem = data.optJSONObject("member");
         if (mem != null) {
             myRole = mem.optString("role", "member");
@@ -947,7 +1039,12 @@ public final class MainActivity extends Activity {
             myDisplayName = data.optString("creatorName", username);
         }
         rendered = "";
-        lastNotifiedMsgKey = "";
+        messageViews.clear();
+        messageViewKeys.clear();
+        pendingSendView = null;
+        sending = false;
+        notificationMessageIds.clear();
+        notificationBaselineReady = false;
         currentThread = null;
         replyToId = 0;
         viewVersion++;
@@ -957,8 +1054,10 @@ public final class MainActivity extends Activity {
         page.setBackgroundColor(cBg());
 
         // WhatsApp Chat Top Bar (no back/leave arrow — use system Back or Leave in ⋮)
-        LinearLayout topBar = row();
+        LinearLayout topBar = column();
         topBar.setBackgroundColor(cBar());
+        LinearLayout chatHeader = row();
+        topBar.addView(chatHeader);
 
         String roomName = room.optString("name", roomId);
         TextView avatar = new TextView(this);
@@ -970,35 +1069,35 @@ public final class MainActivity extends Activity {
         avatar.setBackground(shape(AVATAR_COLORS[Math.abs(roomId.hashCode()) % AVATAR_COLORS.length], 19));
         LinearLayout.LayoutParams avLp = new LinearLayout.LayoutParams(dp(38), dp(38));
         avLp.rightMargin = dp(10);
-        topBar.addView(avatar, avLp);
+        chatHeader.addView(avatar, avLp);
 
         LinearLayout titleCol = column();
         TextView titleView = label(roomName, 17, WHITE, true);
         titleView.setSingleLine();
         titleView.setEllipsize(TextUtils.TruncateAt.END);
-        roomSubtitle = label("Room " + roomId + " · " + myDisplayName, 12, cMuted());
-        roomSubtitle.setSingleLine();
-        roomSubtitle.setEllipsize(TextUtils.TruncateAt.END);
+        roomSubtitle = label("Room " + roomId, 14, cHeaderSub());
+        roomSubtitle.setSingleLine(false);
         titleCol.addView(titleView);
         titleCol.addView(roomSubtitle);
         titleCol.setOnClickListener(v -> showRoomInfoDialog());
-        topBar.addView(titleCol, new LinearLayout.LayoutParams(0, -2, 1));
+        chatHeader.addView(titleCol, new LinearLayout.LayoutParams(0, -2, 1));
 
-        topUsernameBtn = label(myDisplayName + " ↻", 12, WA_FAB, true);
+        topUsernameBtn = label(myDisplayName + " ↻", 14, cAccent(), true);
         topUsernameBtn.setBackground(shape(cCard(), 12));
         topUsernameBtn.setPadding(dp(9), dp(5), dp(9), dp(5));
-        topUsernameBtn.setSingleLine();
-        topUsernameBtn.setMaxWidth(dp(130));
-        topUsernameBtn.setEllipsize(TextUtils.TruncateAt.END);
+        topUsernameBtn.setSingleLine(false);
+        topUsernameBtn.setMinHeight(dp(48));
+        topUsernameBtn.setGravity(Gravity.CENTER_VERTICAL);
+        topUsernameBtn.setContentDescription("Change your username");
         topUsernameBtn.setOnClickListener(v -> regenerateUsername());
-        LinearLayout.LayoutParams unLp = new LinearLayout.LayoutParams(-2, -2);
-        unLp.rightMargin = dp(4);
+        LinearLayout.LayoutParams unLp = new LinearLayout.LayoutParams(-1, -2);
+        unLp.topMargin = dp(8);
         topBar.addView(topUsernameBtn, unLp);
 
         settingsActionBtn = iconAction("⚙", "Room settings", this::showRoomSettingsDialog);
         settingsActionBtn.setVisibility("admin".equals(myRole) ? View.VISIBLE : View.GONE);
-        topBar.addView(settingsActionBtn);
-        topBar.addView(overflowAction(anchor -> {
+        chatHeader.addView(settingsActionBtn);
+        chatHeader.addView(overflowAction(anchor -> {
             PopupMenu menu = new PopupMenu(this, anchor);
             menu.getMenu().add(0, 1, 0, "Edit my username");
             menu.getMenu().add(0, 2, 1, "People here");
@@ -1023,7 +1122,7 @@ public final class MainActivity extends Activity {
         }));
         page.addView(topBar);
 
-        status = label("", 13, WA_DANGER);
+        status = label("", 13, cDanger());
         status.setPadding(dp(12), dp(2), dp(12), dp(2));
         status.setVisibility(View.GONE);
         page.addView(status);
@@ -1036,8 +1135,8 @@ public final class MainActivity extends Activity {
         thread.addView(messages);
         page.addView(thread, new LinearLayout.LayoutParams(-1, 0, 1));
 
-        mutedBanner = label("You are muted by an admin. You can still read messages.", 13, WA_DANGER);
-        mutedBanner.setBackgroundColor(0xfffff2f2);
+        mutedBanner = label("You are muted by an admin. You can still read messages.", 13, cDanger());
+        mutedBanner.setBackgroundColor(cDangerSurface());
         mutedBanner.setPadding(dp(14), dp(8), dp(14), dp(8));
         mutedBanner.setVisibility(View.GONE);
         page.addView(mutedBanner);
@@ -1078,8 +1177,8 @@ public final class MainActivity extends Activity {
         emojiBtn.setOnClickListener(v -> togglePicker("emoji"));
         pill.addView(emojiBtn);
 
-        TextView gifBtn = label("GIF", 12, WA_TEAL, true);
-        gifBtn.setBackground(shape(WA_TEAL_LIGHT, 8));
+        TextView gifBtn = label("GIF", 12, cAccent(), true);
+        gifBtn.setBackground(shape(cCard(), 8));
         gifBtn.setPadding(dp(7), dp(4), dp(7), dp(4));
         gifBtn.setOnClickListener(v -> togglePicker("gif"));
         pill.addView(gifBtn);
@@ -1116,7 +1215,7 @@ public final class MainActivity extends Activity {
         pickerDrawer.setVisibility(View.GONE);
         page.addView(pickerDrawer, new LinearLayout.LayoutParams(-1, dp(250)));
 
-        applyEdgeToEdgeInsets(page, topBar, dp(10), dp(8), dp(6), dp(8));
+        applyEdgeToEdgeInsets(page, topBar, 14, 8, 14, 8);
         setContentView(page);
         page.setAlpha(0f);
         page.setTranslationX(dp(24));
@@ -1133,21 +1232,21 @@ public final class MainActivity extends Activity {
 
     private LinearLayout buildPickerDrawer() {
         LinearLayout drawer = column();
-        drawer.setBackgroundColor(WA_TEAL_DARK);
+        drawer.setBackgroundColor(cCard());
 
         LinearLayout tabs = row();
         tabs.setBackgroundColor(cCard());
         tabs.setPadding(dp(8), dp(6), dp(8), dp(6));
 
-        TextView tabEmoji = label("Emoji", 13, WA_TEAL, true);
+        TextView tabEmoji = label("Emoji", 13, cAccent(), true);
         tabEmoji.setPadding(dp(12), dp(6), dp(12), dp(6));
         tabEmoji.setOnClickListener(v -> switchPickerMode("emoji"));
 
-        TextView tabGif = label("GIFs", 13, WA_TEAL, true);
+        TextView tabGif = label("GIFs", 13, cAccent(), true);
         tabGif.setPadding(dp(12), dp(6), dp(12), dp(6));
         tabGif.setOnClickListener(v -> switchPickerMode("gif"));
 
-        TextView tabSticker = label("Stickers", 13, WA_TEAL, true);
+        TextView tabSticker = label("Stickers", 13, cAccent(), true);
         tabSticker.setPadding(dp(12), dp(6), dp(12), dp(6));
         tabSticker.setOnClickListener(v -> switchPickerMode("sticker"));
 
@@ -1175,6 +1274,7 @@ public final class MainActivity extends Activity {
 
         ScrollView pickerScroll = new ScrollView(this);
         pickerBody = column();
+        pickerBody.setBackgroundColor(cCard());
         pickerBody.setPadding(dp(8), dp(6), dp(8), dp(8));
         pickerScroll.addView(pickerBody);
         drawer.addView(pickerScroll, new LinearLayout.LayoutParams(-1, 0, 1));
@@ -1212,8 +1312,8 @@ public final class MainActivity extends Activity {
         catRow.setPadding(0, 0, 0, dp(6));
         for (int i = 0; i < EMOJI_CATS.length; i++) {
             final int idx = i;
-            TextView chip = label(EMOJI_CATS[i][0], 12, i == activeEmojiCat ? WHITE : WA_TEAL, true);
-            chip.setBackground(shape(i == activeEmojiCat ? PRIMARY_BUTTON : WA_TEAL_LIGHT, 10));
+            TextView chip = label(EMOJI_CATS[i][0], 12, i == activeEmojiCat ? WHITE : cAccent(), true);
+            chip.setBackground(shape(i == activeEmojiCat ? PRIMARY_BUTTON : cCard(), 10));
             chip.setPadding(dp(8), dp(4), dp(8), dp(4));
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
             lp.rightMargin = dp(5);
@@ -1289,7 +1389,7 @@ public final class MainActivity extends Activity {
                 main.post(() -> {
                     if (destroyed || pickerBody == null) return;
                     pickerBody.removeAllViews();
-                    pickerBody.addView(label(err.getMessage(), 14, WA_DANGER));
+                    pickerBody.addView(label(err.getMessage(), 14, cDanger()));
                 });
             } finally {
                 if (conn != null) conn.disconnect();
@@ -1323,7 +1423,7 @@ public final class MainActivity extends Activity {
             }
             ImageView iv = new ImageView(this);
             iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
-            iv.setBackgroundColor(0xfff0f2f5);
+            iv.setBackgroundColor(cEvent());
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(96), 1);
             lp.setMargins(dp(3), dp(3), dp(3), dp(3));
             iv.setOnClickListener(v -> sendMedia(full));
@@ -1353,12 +1453,16 @@ public final class MainActivity extends Activity {
         String code = roomId;
         String key = roomAdminKey;
         int version = viewVersion;
+        long mutation = messageMutationVersion;
         requests.execute(() -> {
             try {
                 JSONObject data = api.request("GET", "rooms/" + code, null, key);
                 main.post(() -> {
                     refreshing = false;
-                    if (!destroyed && viewVersion == version && roomId != null) displayThread(data);
+                    if (!destroyed && viewVersion == version && roomId != null) {
+                        if (mutation != messageMutationVersion) refreshChat();
+                        else displayThread(data);
+                    }
                 });
             } catch (Exception error) {
                 main.post(() -> {
@@ -1406,33 +1510,36 @@ public final class MainActivity extends Activity {
         }
         mutedBanner.setVisibility(amMuted ? View.VISIBLE : View.GONE);
         composer.setEnabled(!amMuted);
-        sendButton.setEnabled(!amMuted);
+        sendButton.setEnabled(!amMuted && !sending);
 
         long expiresAt = room.optLong("expiresAt");
         String exp = expiresAt > 0 ? formatExpiryShort(expiresAt) : "";
-        roomSubtitle.setText(onlineCount + "/" + totalMembers + " online · " + myDisplayName
-            + ("admin".equals(myRole) ? " (ADMIN)" : "") + (exp.isEmpty() ? "" : " · " + exp));
+        roomSubtitle.setText(onlineCount + "/" + totalMembers + " online"
+            + ("admin".equals(myRole) ? " · ADMIN" : "") + (exp.isEmpty() ? "" : " · " + exp));
 
         JSONArray entries = data.optJSONArray("messages");
         String snapshot = entries == null ? "[]" : entries.toString();
         if (snapshot.equals(rendered)) return;
         boolean wasEmpty = rendered.isEmpty();
         rendered = snapshot;
-        if (entries != null && entries.length() > 0) {
-            JSONObject last = entries.optJSONObject(entries.length() - 1);
-            if (last != null) {
-                String msgKey = roomId + ":" + last.optLong("id");
-                if (!wasEmpty && !msgKey.equals(lastNotifiedMsgKey)
-                    && !last.optBoolean("isMine") && !"event".equals(last.optString("kind"))) {
-                    if (visible) playNotificationSound();
-                    else postSystemNotification(
-                        room.optString("name", "Husky"),
-                        last.optString("displayName", "Member") + ": "
-                            + ("gif".equals(last.optString("kind")) ? "Sent a GIF/Sticker" : last.optString("text", ""))
-                    );
+        if (entries != null) {
+            boolean incoming = false;
+            for (int i = 0; i < entries.length(); i++) {
+                JSONObject message = entries.optJSONObject(i);
+                if (message == null || "event".equals(message.optString("kind"))) continue;
+                long id = message.optLong("id");
+                if (id <= 0 || !notificationMessageIds.add(id)) continue;
+                if (!notificationBaselineReady || message.optBoolean("isMine")) continue;
+                incoming = true;
+                if (!visible && !HuskyPush.registered(this, roomId)) {
+                    String body = message.optString("displayName", "Member") + ": "
+                        + ("gif".equals(message.optString("kind"))
+                            ? "Sent a GIF/Sticker" : message.optString("text", ""));
+                    postSystemNotification(room.optString("name", "Husky"), body);
                 }
-                lastNotifiedMsgKey = msgKey;
             }
+            notificationBaselineReady = true;
+            if (incoming && visible) playNotificationSound();
         }
 
         Map<Long, JSONObject> byId = new HashMap<>();
@@ -1445,8 +1552,20 @@ public final class MainActivity extends Activity {
 
         boolean nearBottom = messages.getHeight() - thread.getHeight() - thread.getScrollY() < dp(80);
         int scrollPosition = thread.getScrollY();
-        messages.removeAllViews();
         Set<String> blocked = blockedSenders();
+        Set<Long> wanted = new HashSet<>();
+        for (JSONObject message : byId.values()) {
+            if ("event".equals(message.optString("kind")) || message.optBoolean("isMine")
+                || !blocked.contains(message.optString("senderId"))) wanted.add(message.optLong("id"));
+        }
+        for (Long oldId : new HashSet<>(messageViews.keySet())) {
+            if (!wanted.contains(oldId)) {
+                messages.removeView(messageViews.remove(oldId));
+                messageViewKeys.remove(oldId);
+            }
+        }
+        if (messageViews.isEmpty()) messages.removeAllViews();
+        int messageIndex = 0;
 
         if (entries == null || entries.length() == 0) {
             TextView empty = label("No messages yet. Say hello!", 13, cMuted());
@@ -1461,6 +1580,15 @@ public final class MainActivity extends Activity {
                 JSONObject message = entries.optJSONObject(i);
                 if (message == null) continue;
                 String kind = message.optString("kind", "text");
+                if (!wanted.contains(message.optLong("id"))) continue;
+                long messageId = message.optLong("id");
+                JSONObject quoted = byId.get(message.optLong("replyToId"));
+                String viewKey = message.toString() + (quoted == null ? "" : quoted.toString());
+                View existing = messageViews.get(messageId);
+                if (existing != null && viewKey.equals(messageViewKeys.get(messageId))) {
+                    placeMessageView(existing, messageIndex++);
+                    continue;
+                }
                 if ("event".equals(kind)) {
                     TextView event = label(message.optString("text"), 12, cMuted());
                     event.setBackground(shape(cEvent(), 10));
@@ -1468,7 +1596,8 @@ public final class MainActivity extends Activity {
                     LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
                     lp.gravity = Gravity.CENTER_HORIZONTAL;
                     lp.setMargins(0, dp(4), 0, dp(4));
-                    messages.addView(event, lp);
+                    event.setLayoutParams(lp);
+                    rememberMessageView(messageId, viewKey, event, messageIndex++);
                     continue;
                 }
                 boolean mine = message.optBoolean("isMine");
@@ -1483,7 +1612,7 @@ public final class MainActivity extends Activity {
                 if (!mine) {
                     String senderLabel = message.optString("displayName", "Member")
                         + ("admin".equals(message.optString("role")) ? " · ADMIN" : "");
-                    int nameColor = AVATAR_COLORS[Math.abs(message.optString("displayName").hashCode()) % AVATAR_COLORS.length];
+                    int nameColor = cAccent();
                     bubble.addView(label(senderLabel, 12, nameColor, true));
                 }
 
@@ -1493,7 +1622,7 @@ public final class MainActivity extends Activity {
                     LinearLayout quote = column();
                     quote.setBackground(shape(0x14000000, 8));
                     quote.setPadding(dp(8), dp(4), dp(8), dp(4));
-                    quote.addView(label(parent.optString("displayName", "Member"), 11, WA_TEAL, true));
+                    quote.addView(label(parent.optString("displayName", "Member"), 11, cAccent(), true));
                     String parentText = "gif".equals(parent.optString("kind")) ? "GIF / Sticker" : parent.optString("text", "");
                     quote.addView(label(parentText, 12, cMuted()));
                     bubble.addView(quote);
@@ -1515,7 +1644,7 @@ public final class MainActivity extends Activity {
                 } else {
                     TextView msgTv = label(message.optString("text"), 15, cInk());
                     Linkify.addLinks(msgTv, Linkify.WEB_URLS);
-                    msgTv.setLinkTextColor(0xff53bdeb);
+                    msgTv.setLinkTextColor(cLink());
                     msgTv.setMovementMethod(LinkMovementMethod.getInstance());
                     bubble.addView(msgTv);
                 }
@@ -1542,19 +1671,33 @@ public final class MainActivity extends Activity {
                 if (message.optLong("createdAt") > 0) {
                     String stamp = DateFormat.getTimeInstance(DateFormat.SHORT).format(new Date(message.optLong("createdAt")))
                         + (message.optLong("editedAt") > 0 ? " · edited" : "");
-                    TextView time = label(stamp, 10, cMuted());
+                    TextView time = label(stamp, 13, cMuted());
                     time.setGravity(Gravity.END);
                     bubble.addView(time);
                 }
 
                 attachWhatsAppSwipeAndHold(bubble, message, touchSlop);
-                messages.addView(bubble);
+                rememberMessageView(messageId, viewKey, bubble, messageIndex++);
             }
         }
+        if (pendingSendView != null) placeMessageView(pendingSendView, messages.getChildCount());
         thread.post(() -> {
             if (nearBottom) thread.fullScroll(View.FOCUS_DOWN);
             else thread.scrollTo(0, scrollPosition);
         });
+    }
+
+    private void placeMessageView(View view, int index) {
+        if (view.getParent() == messages && messages.indexOfChild(view) == index) return;
+        if (view.getParent() == messages) messages.removeView(view);
+        messages.addView(view, Math.min(index, messages.getChildCount()));
+    }
+
+    private void rememberMessageView(long id, String key, View view, int index) {
+        View old = messageViews.put(id, view);
+        if (old != null) messages.removeView(old);
+        messageViewKeys.put(id, key);
+        placeMessageView(view, index);
     }
 
     private void attachWhatsAppSwipeAndHold(View bubble, JSONObject message, int touchSlop) {
@@ -1803,12 +1946,12 @@ public final class MainActivity extends Activity {
             String line = mName + ("admin".equals(role) ? " · ADMIN" : "") + (muted ? " · MUTED" : "");
             LinearLayout info = column();
             info.addView(label(line, 15, cInk(), true));
-            info.addView(label(online ? "● online" : "away", 12, online ? WA_TEAL : cMuted()));
+            info.addView(label(online ? "● online" : "away", 12, online ? cAccent() : cMuted()));
             rowView.addView(info, new LinearLayout.LayoutParams(0, -2, 1));
 
             if (isAdmin && !mName.equals(myDisplayName)) {
-                TextView mod = label("Manage", 13, WA_TEAL, true);
-                mod.setBackground(shape(WA_TEAL_LIGHT, 8));
+                TextView mod = label("Manage", 13, cAccent(), true);
+                mod.setBackground(shape(cCard(), 8));
                 mod.setPadding(dp(10), dp(6), dp(10), dp(6));
                 mod.setOnClickListener(v -> {
                     dialog.dismiss();
@@ -1909,7 +2052,7 @@ public final class MainActivity extends Activity {
             JSONArray activity = currentThread.optJSONArray("activity");
             if (activity != null && activity.length() > 0) {
                 form.addView(space(10));
-                form.addView(label("Recent admin activity", 13, WA_TEAL, true));
+                form.addView(label("Recent admin activity", 13, cAccent(), true));
                 int max = Math.min(8, activity.length());
                 for (int i = activity.length() - 1; i >= activity.length() - max; i--) {
                     JSONObject item = activity.optJSONObject(i);
@@ -1989,25 +2132,61 @@ public final class MainActivity extends Activity {
     }
 
     private void send() {
-        if (busy || roomId == null) return;
+        if (sending || roomId == null) return;
         String text = value(composer);
         if (text.isEmpty()) return;
-        String code = roomId;
-        String key = roomAdminKey;
+        String code = roomId, key = roomAdminKey;
+        int version = viewVersion;
         long rId = replyToId;
         EditText activeComposer = composer;
+        sending = true;
         sendButton.setEnabled(false);
+        LinearLayout pending = column();
+        pending.setBackground(shape(cOutgoing(), 14));
+        pending.setPadding(dp(11), dp(7), dp(11), dp(6));
+        pending.setLayoutParams(bubbleLayout(true));
+        pending.addView(label(text, 15, cInk()));
+        pending.addView(label("Sending…", 13, cMuted()));
+        pendingSendView = pending;
+        messages.addView(pending);
+        thread.post(() -> thread.fullScroll(View.FOCUS_DOWN));
         JSONObject body = rId > 0
             ? json("text", text, "kind", "text", "replyToId", rId)
             : json("text", text, "kind", "text");
-        run(() -> api.request("POST", "rooms/" + code + "/messages", body, key), data -> {
-            if (value(activeComposer).equals(text)) activeComposer.setText("");
-            clearReply();
-            sendButton.setEnabled(true);
-            refreshChat();
-        }, error -> {
-            sendButton.setEnabled(true);
-            showErrorToast(error);
+        requests.execute(() -> {
+            try {
+                JSONObject response = api.request("POST", "rooms/" + code + "/messages", body, key);
+                main.post(() -> {
+                    if (destroyed || version != viewVersion || !code.equals(roomId)) return;
+                    sending = false;
+                    if (pendingSendView != null) messages.removeView(pendingSendView);
+                    pendingSendView = null;
+                    if (value(activeComposer).equals(text)) activeComposer.setText("");
+                    clearReply();
+                    sendButton.setEnabled(true);
+                    messageMutationVersion++;
+                    JSONObject confirmed = response.optJSONObject("message");
+                    if (confirmed != null && currentThread != null) {
+                        JSONArray items = currentThread.optJSONArray("messages");
+                        boolean present = false;
+                        if (items != null) {
+                            for (int i = 0; i < items.length(); i++)
+                                if (items.optJSONObject(i) != null && items.optJSONObject(i).optLong("id") == confirmed.optLong("id")) present = true;
+                            if (!present) items.put(confirmed);
+                            displayThread(currentThread);
+                        } else refreshChat();
+                    } else refreshChat();
+                });
+            } catch (Exception error) {
+                main.post(() -> {
+                    if (destroyed || version != viewVersion || !code.equals(roomId)) return;
+                    sending = false;
+                    if (pendingSendView != null) messages.removeView(pendingSendView);
+                    pendingSendView = null;
+                    sendButton.setEnabled(true);
+                    showErrorToast(error);
+                });
+            }
         });
     }
 
@@ -2168,11 +2347,30 @@ public final class MainActivity extends Activity {
         notifToggle.setChecked(getPreferences(MODE_PRIVATE).getBoolean("notif_enabled", true));
         notifToggle.setOnCheckedChangeListener((btn, checked) -> {
             getPreferences(MODE_PRIVATE).edit().putBoolean("notif_enabled", checked).apply();
+            if (checked && roomId != null) HuskyPush.activate(this, api, roomId);
+            else if (!checked) HuskyPush.clear(this, api);
             toast(checked ? "Message notifications enabled." : "Message notifications muted.");
         });
         box.addView(notifToggle);
         box.addView(space(8));
         box.addView(waButton("Select notification sound", false, this::pickNotificationSound));
+        box.addView(waButton("Android notification settings", false, this::openNotificationSettings));
+        box.addView(waButton("Send test notification", true, () -> {
+            NotificationManager manager = getSystemService(NotificationManager.class);
+            String channel = ensureMessageChannel();
+            if (manager == null || !manager.areNotificationsEnabled()
+                || manager.getNotificationChannel(channel).getImportance() == NotificationManager.IMPORTANCE_NONE) {
+                toast("Notifications are blocked. Enable them in Android notification settings.");
+                openNotificationSettings();
+                return;
+            }
+            if (!getPreferences(MODE_PRIVATE).getBoolean("notif_enabled", true)) {
+                toast("Enable message notification alerts first.");
+                return;
+            }
+            postSystemNotification("Husky notification test", "Message previews and the selected sound are ready to test.");
+            toast("Test sent. Check your notification shade.");
+        }));
         new AlertDialog.Builder(this)
             .setTitle("Notifications")
             .setView(box)
@@ -2300,7 +2498,7 @@ public final class MainActivity extends Activity {
         LinearLayout card = column();
         card.setBackground(shape(cCard(), 16));
         card.setPadding(dp(18), dp(18), dp(18), dp(18));
-        card.addView(label("🔒  App Lock", 18, WHITE, true));
+        card.addView(label("🔒  App Lock", 18, cInk(), true));
         card.addView(label("PIN is stored only on this phone.", 13, cMuted()));
         EditText[] pinBoxes = createPinBoxes(card);
 
@@ -2354,39 +2552,23 @@ public final class MainActivity extends Activity {
         } catch (Exception ignored) {}
     }
 
-    private void postSystemNotification(String title, String body) {
-        if (!getPreferences(MODE_PRIVATE).getBoolean("notif_enabled", true)) return;
-        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return;
+    private String ensureMessageChannel() { return HuskyNotifications.ensureMessageChannel(this); }
+    private AudioAttributes notificationAudioAttributes() { return HuskyNotifications.notificationAudioAttributes(); }
+    private void openNotificationSettings() {
+        String channel = ensureMessageChannel();
         try {
-            NotificationManager nm = getSystemService(NotificationManager.class);
-            if (nm == null) return;
-            String channelId = "husky_messages";
-            NotificationChannel ch = new NotificationChannel(channelId, "Room messages", NotificationManager.IMPORTANCE_HIGH);
-            String saved = getPreferences(MODE_PRIVATE).getString("notif_sound_uri", null);
-            Uri sound = saved == null
-                ? RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
-                : (saved.isEmpty() ? null : Uri.parse(saved));
-            if (sound != null) {
-                ch.setSound(sound, new AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_NOTIFICATION)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                    .build());
-            } else {
-                ch.setSound(null, null);
-            }
-            nm.createNotificationChannel(ch);
+            startActivity(new Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                .putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName())
+                .putExtra(Settings.EXTRA_CHANNEL_ID, channel));
+        } catch (ActivityNotFoundException unavailable) {
+            startActivity(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                .putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName()));
+        }
+    }
 
-            Intent open = new Intent(this, MainActivity.class).setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-            PendingIntent pi = PendingIntent.getActivity(this, 0, open, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-            Notification n = new Notification.Builder(this, channelId)
-                .setSmallIcon(R.drawable.ic_husky)
-                .setContentTitle(title)
-                .setContentText(body)
-                .setAutoCancel(true)
-                .setContentIntent(pi)
-                .build();
-            nm.notify((int) (System.currentTimeMillis() & 0x7fffffff), n);
-        } catch (Exception ignored) {}
+
+    private void postSystemNotification(String title, String body) {
+        HuskyNotifications.postSystemNotification(this, title, body, "poll:" + roomId);
     }
 
     private static String sha256Hex(String input) {
@@ -2433,19 +2615,27 @@ public final class MainActivity extends Activity {
     private void playNotificationSound() {
         if (!getPreferences(MODE_PRIVATE).getBoolean("notif_enabled", true)) return;
         try {
-            String saved = getPreferences(MODE_PRIVATE).getString("notif_sound_uri", null);
-            Uri uri = saved == null
-                ? RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
-                : (saved.isEmpty() ? null : Uri.parse(saved));
+            NotificationManager manager = getSystemService(NotificationManager.class);
+            if (manager == null || !manager.areNotificationsEnabled()) return;
+            NotificationChannel channel = manager.getNotificationChannel(ensureMessageChannel());
+            if (channel == null || channel.getImportance() < NotificationManager.IMPORTANCE_DEFAULT) return;
+            Uri uri = channel.getSound();
             if (uri == null) return;
-            Ringtone r = RingtoneManager.getRingtone(this, uri);
-            if (r != null) r.play();
-        } catch (Exception ignored) {}
+            if (foregroundAlert != null) foregroundAlert.stop();
+            foregroundAlert = RingtoneManager.getRingtone(this, uri);
+            if (foregroundAlert != null) {
+                foregroundAlert.setAudioAttributes(notificationAudioAttributes());
+                foregroundAlert.play();
+            }
+        } catch (Exception error) {
+            android.util.Log.w("HuskyNotifications", "Could not play message sound", error);
+        }
     }
 
     private void signOut() {
         run(() -> {
             JSONObject response = api.request("POST", "account/logout", json());
+            HuskyPush.clear(this, api);
             api.forgetSession();
             return response;
         }, data -> {
@@ -2695,6 +2885,9 @@ public final class MainActivity extends Activity {
     // UI HELPERS
     // =========================================================================
     private void applyEdgeToEdgeInsets(View outer, View topBar, int padL, int padT, int padR, int padB) {
+        getWindow().getDecorView().setSystemUiVisibility(0);
+        getWindow().setStatusBarColor(cBar());
+        getWindow().setNavigationBarColor(cBg());
         topBar.setPadding(dp(padL), dp(padT), dp(padR), dp(padB));
         outer.setOnApplyWindowInsetsListener((view, insets) -> {
             var bars = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
@@ -2723,7 +2916,7 @@ public final class MainActivity extends Activity {
         scroll.setFillViewport(true);
         root = column();
         root.setPadding(dp(16), dp(14), dp(16), dp(16));
-        status = label("", 13, WA_DANGER);
+        status = label("", 13, cDanger());
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         root.addView(status);
         scroll.addView(root);
@@ -2745,7 +2938,9 @@ public final class MainActivity extends Activity {
     private TextView iconAction(String glyph, String desc, Runnable action) {
         TextView btn = new TextView(this);
         btn.setText(glyph);
-        btn.setTextSize(19);
+        btn.setTextSize(24);
+        btn.setMinWidth(dp(48));
+        btn.setMinHeight(dp(48));
         btn.setTextColor(WHITE);
         btn.setGravity(Gravity.CENTER);
         btn.setContentDescription(desc);
@@ -2757,7 +2952,9 @@ public final class MainActivity extends Activity {
     private TextView overflowAction(Consumer<View> onClick) {
         TextView btn = new TextView(this);
         btn.setText("⋮");
-        btn.setTextSize(20);
+        btn.setTextSize(30);
+        btn.setMinWidth(dp(48));
+        btn.setMinHeight(dp(48));
         btn.setTypeface(Typeface.DEFAULT_BOLD);
         btn.setTextColor(WHITE);
         btn.setGravity(Gravity.CENTER);
@@ -2831,8 +3028,8 @@ public final class MainActivity extends Activity {
         button.setText(label);
         button.setAllCaps(false);
         button.setMinHeight(dp(46));
-        button.setTextColor(primary ? WHITE : WA_TEAL);
-        button.setBackgroundTintList(ColorStateList.valueOf(primary ? PRIMARY_BUTTON : WA_TEAL_LIGHT));
+        button.setTextColor(primary ? WHITE : cAccent());
+        button.setBackgroundTintList(ColorStateList.valueOf(primary ? PRIMARY_BUTTON : cCard()));
         button.setOnClickListener(view -> action.run());
         return button;
     }

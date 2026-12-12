@@ -1,3 +1,4 @@
+import { registerPush, sendRoomPush, queueRoomPush } from '../../lib/push.js';
 const json=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{'content-type':'application/json; charset=utf-8','cache-control':'no-store','x-content-type-options':'nosniff','x-frame-options':'DENY','referrer-policy':'no-referrer','permissions-policy':'camera=(), microphone=(), geolocation=()'}});
 const fail=(message,status=400)=>json({error:message},status);
 const now=()=>Date.now();
@@ -94,7 +95,7 @@ async function handleTelegramResync(request,env,db){
   return json({ok:true,urlMatchesExpected:info.url===webhookUrl,pendingUpdateCount:info.pending_update_count??null,lastErrorMessage:String(info.last_error_message||'').slice(0,200)||null,allowedUpdates:info.allowed_updates??null,pendingUpdatesPreserved:true});
  }catch{return fail('Could not synchronize the Telegram webhook. Please inspect the safe webhook status endpoint.',502)}
 }
-async function handleTelegramWebhook(request,env,db){
+async function handleTelegramWebhook(request,env,db,context){
  const expected=String(env.TELEGRAM_WEBHOOK_SECRET||''),supplied=request.headers.get('X-Telegram-Bot-Api-Secret-Token')||'';
  if(!expected){console.error('Telegram webhook rejected: webhook secret is not configured');return fail('Telegram reply webhook is not configured.',503)}
  if(!constantTimeEqual(supplied,expected)){console.warn('Telegram webhook rejected: secret header mismatch');return fail('Webhook authentication failed.',403)}
@@ -123,6 +124,7 @@ async function handleTelegramWebhook(request,env,db){
   result=await db.batch([db.prepare('INSERT OR IGNORE INTO telegram_updates(update_id,created_at) VALUES(?,?)').bind(update.update_id,timestamp),db.prepare("INSERT INTO messages(room_id,sender_id,display_name,kind,text,gif_url,created_at) SELECT ?,?,?,'text',?,'',? WHERE changes()=1").bind(room.id,senderId,displayName,body,timestamp),db.prepare('INSERT INTO activity(room_id,text,created_at) SELECT ?,?,? WHERE changes()=1').bind(room.id,'Husky Creator replied via Telegram',timestamp)]);
  }catch(e){await recordTelegramDiagnostic(db,env,update,'d1_insert_failed',String(e?.message||e).replace(/[\r\n]+/g,' ').slice(0,170));console.error('Telegram reply D1 insert failed',{updateId:update.update_id,error:String(e?.message||e).slice(0,120)});await sendTelegramNotice(env,message.chat.id,'Husky could not save your reply due to a database error. Please retry.');return fail('Telegram reply could not be saved.',500)}
  if(!result?.[1]?.meta?.changes){await recordTelegramDiagnostic(db,env,update,'duplicate_or_not_inserted',Number(result?.[0]?.meta?.changes||0)===0?'duplicate_update_id':'message_insert_not_applied');console.warn('Telegram reply was not inserted into messages',{updateId:update.update_id,roomId:reply.roomId,updateWasDuplicate:Number(result?.[0]?.meta?.changes||0)===0});return json({ok:true,duplicate:true})}
+  await queueRoomPush(context,sendRoomPush(db,env,room.id,result[1].meta?.last_row_id));
  await recordTelegramDiagnostic(db,env,update,'inserted','room:'+reply.roomId);
  console.log('Telegram reply inserted into room',{updateId:update.update_id,roomId:reply.roomId});
  await sendTelegramNotice(env,message.chat.id,`Sent to ${reply.roomId}.`);
@@ -170,12 +172,16 @@ async function reserveAnonymousName(db,roomId,visitorId){
  }
  throw new Error('Could not assign a unique anonymous username. Please retry.');
 }
-async function handleRequest({request,env}){
+async function handleRequest({request,env,context}){
  if(!env.DB)return fail('Cloudflare D1 binding DB is missing. See README setup.',503);
  const db=env.DB.withSession('first-primary'),method=request.method,path=new URL(request.url).pathname.replace(/^\/api\/?/,'').split('/').filter(Boolean).map(decodeURIComponent),master=isMaster(request,env);
  try{
   const offeredMaster=request.headers.get('X-Master-Code')||'';if(offeredMaster&&!master){const ip=await digest(request.headers.get('CF-Connecting-IP')||visitor(request)),attempts=await db.prepare('SELECT COUNT(*) n FROM master_attempts WHERE visitor_id=? AND created_at>?').bind(ip,now()-900000).first();if((attempts?.n||0)>=5)return fail('Too many master-code attempts. Try again in 15 minutes.',429);await db.prepare('INSERT INTO master_attempts(visitor_id,created_at) VALUES(?,?)').bind(ip,now()).run()}
   await db.prepare('DELETE FROM rooms WHERE expires_at<=?').bind(now()).run();
+  if(path.length===1&&path[0]==='push'&&['POST','DELETE'].includes(method)){
+   if(!await consumeRateLimit(db,'push_registration',visitor(request),30,60000))return fail('Please retry later.',429);
+   return registerPush(db,env,request,visitor(request));
+  }
   if(path.length===1&&path[0]==='live'&&method==='GET'){
    if(!env.REALTIME)return fail('Real-time service is not configured.',503);
    const stub=env.REALTIME.get(env.REALTIME.idFromName('__global__'));
@@ -183,7 +189,7 @@ async function handleRequest({request,env}){
   }
   if(path.length===1&&path[0]==='telegram-resync'&&method==='GET')return await handleTelegramResync(request,env,db);
   if(path.length===1&&path[0]==='telegram-status'&&method==='GET')return await handleTelegramStatus(request,env,db);
-  if(path.length===1&&path[0]==='telegram-webhook'&&method==='POST')return await handleTelegramWebhook(request,env,db);
+  if(path.length===1&&path[0]==='telegram-webhook'&&method==='POST')return await handleTelegramWebhook(request,env,db,context);
   if(path.length===1&&path[0]==='account'&&method==='GET'){const account=await currentAccount(db,request);return json({account:account?{username:account.username,avatar:account.avatar}:null})}
   if(path.length===2&&path[0]==='account'&&['signup','login'].includes(path[1])&&method==='POST'){
    const v=visitor(request);if(!v)return fail('Browser identity is missing.');
@@ -352,7 +358,7 @@ if(path.length===2&&method==='GET'){
    if(!await consumeRateLimit(db,'message_send_room_visitor',`${id}:${v}`,30,60*1000,id))return json({error:'You are sending messages too quickly. Please wait a minute and try again.'},429);
    if(!await consumeRateLimit(db,'message_send_room_ip',`${id}:${clientIp}`,90,60*1000,id))return json({error:'Too many messages from this network in this room. Please wait a minute and try again.'},429);
    const b=await request.json(),kind=b.kind==='gif'?'gif':'text',text=trim(b.text,255);if(kind==='text'&&!text)return fail('Message cannot be empty.');let gif='';if(kind==='gif'){try{const u=new URL(String(b.gifUrl||''));if(u.protocol!=='https:'||u.href.length>500)throw 0;gif=u.href}catch{return fail('GIF URL must be a valid HTTPS link under 500 characters.')}}
-   const replyToId=Number(b.replyToId)||null;if(replyToId){const parent=await db.prepare('SELECT id FROM messages WHERE id=? AND room_id=? AND kind!=\'event\'').bind(replyToId,id).first();if(!parent)return fail('Reply target not found.',404)}await db.prepare('INSERT INTO messages(room_id,sender_id,display_name,kind,text,gif_url,created_at,reply_to_id) VALUES(?,?,?,?,?,?,?,?)').bind(id,v,m.display_name,kind,text,gif,now(),replyToId).run();const adminTagged=kind==='text'&&/(^|\s)@admin\b/i.test(text);if(adminTagged){await activity(db,id,`${m.display_name} tagged @admin`);await roomEvent(db,id,`${m.display_name} tagged @admin - room admins, please review`)}const creatorTagged=kind==='text'&&/(^|\s)@creator\b/i.test(text),creatorAlert=creatorTagged?await sendCreatorTelegram(db,env,request,id,room,m.display_name,text):'none';return json({ok:true,creatorAlert},201);
+   const replyToId=Number(b.replyToId)||null;if(replyToId){const parent=await db.prepare('SELECT id FROM messages WHERE id=? AND room_id=? AND kind!=\'event\'').bind(replyToId,id).first();if(!parent)return fail('Reply target not found.',404)}const messageStamp=now();const inserted=await db.prepare('INSERT INTO messages(room_id,sender_id,display_name,kind,text,gif_url,created_at,reply_to_id) VALUES(?,?,?,?,?,?,?,?)').bind(id,v,m.display_name,kind,text,gif,messageStamp,replyToId).run();await queueRoomPush(context,sendRoomPush(db,env,id,inserted.meta?.last_row_id));const adminTagged=kind==='text'&&/(^|\s)@admin\b/i.test(text);if(adminTagged){await activity(db,id,`${m.display_name} tagged @admin`);await roomEvent(db,id,`${m.display_name} tagged @admin - room admins, please review`)}const creatorTagged=kind==='text'&&/(^|\s)@creator\b/i.test(text),creatorAlert=creatorTagged?await sendCreatorTelegram(db,env,request,id,room,m.display_name,text):'none';return json({ok:true,creatorAlert,message:{id:inserted.meta?.last_row_id,senderId:v,isMine:true,displayName:m.display_name,kind,text,gifUrl:gif,createdAt:messageStamp,replyToId,role:'member',reactions:[]}},201);
   }
   if(path.length===4&&path[2]==='messages'&&method==='PATCH'){
    const v=visitor(request),m=await member(db,request,id),account=await currentAccount(db,request);if(!m)return fail('Join this room first.',403);if(await db.prepare('SELECT 1 FROM muted WHERE room_id=? AND visitor_id=?').bind(id,v).first())return fail('You are muted in this room. You can still read messages.',403);const mid=Number(path[3]),row=await db.prepare('SELECT m.sender_id,m.kind,ba.account_id AS sender_account_id FROM messages m LEFT JOIN browser_accounts ba ON ba.visitor_id=m.sender_id WHERE m.id=? AND m.room_id=?').bind(mid,id).first();if(!row||row.kind==='event')return fail('Message not found.',404);if(row.sender_id!==v&&!(account&&row.sender_account_id===account.id))return fail('You can edit only your own messages.',403);const b=await request.json(),text=trim(b.text,255);if(!text)return fail('Message cannot be empty.');await db.prepare("UPDATE messages SET text=?,edited_at=? WHERE id=? AND room_id=?").bind(text,now(),mid,id).run();return json({ok:true});
@@ -420,7 +426,8 @@ async function sessionVisitor(request, secret) {
  const expected = await sessionSignature(id, secret);
  return constantTimeEqual(supplied, expected) ? id : null;
 }
-export async function onRequest({request,env}) {
+export async function onRequest(context) {
+ const {request,env}=context;
  if (!env.SESSION_SECRET || String(env.SESSION_SECRET).length < 32) {
   return fail('Server setup incomplete: add a SESSION_SECRET with at least 32 characters in Cloudflare Pages secrets.',503);
  }
@@ -429,7 +436,7 @@ export async function onRequest({request,env}) {
  const headers = new Headers(request.headers);
  headers.set('X-Visitor-Id', id);
  const trustedRequest = new Request(request, {headers});
- const response = await handleRequest({request:trustedRequest,env});
+ const response = await handleRequest({request:trustedRequest,env,context});
  if(response.status===101)return response;
  if(response.ok&&env.REALTIME&&env.REALTIME_PUBLISH_SECRET&&['POST','PATCH','PUT','DELETE'].includes(request.method)){
   const parts=new URL(request.url).pathname.split('/').filter(Boolean).slice(1),targets=[];

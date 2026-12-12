@@ -41,3 +41,23 @@ android {
         encoding = 'UTF-8'
     }
 }
+
+// Firebase is optional until the owner supplies the Android app configuration.
+def firebaseConfig = providers.environmentVariable('HUSKY_FIREBASE_CONFIG').getOrElse('').trim()
+def firebaseFile = file('google-services.json')
+if (!firebaseConfig && firebaseFile.exists()) firebaseConfig = firebaseFile.getText('UTF-8')
+if (firebaseConfig) {
+    def config = new groovy.json.JsonSlurper().parseText(firebaseConfig)
+    def client = config.client.find { it.client_info.android_client_info.package_name == 'com.chillbroz.huskychat' }
+    if (!client) throw new GradleException('Firebase config does not contain com.chillbroz.huskychat')
+    android.defaultConfig {
+        resValue 'string', 'google_app_id', client.client_info.mobilesdk_app_id
+        resValue 'string', 'google_api_key', client.api_key[0].current_key
+        resValue 'string', 'gcm_defaultSenderId', config.project_info.project_number
+        resValue 'string', 'project_id', config.project_info.project_id
+    }
+}
+dependencies {
+    implementation platform('com.google.firebase:firebase-bom:34.0.0')
+    implementation 'com.google.firebase:firebase-messaging'
+}

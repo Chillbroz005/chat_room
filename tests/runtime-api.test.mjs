@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
+import { sendRoomPush } from '../lib/push.js';
 import { onRequest } from '../functions/api/[[path]].js';
 
 let DatabaseSync = null;
@@ -75,7 +76,7 @@ function createTestDb() {
         async all() { return { results: stmt.all(...bound) }; },
         async run() {
           const info = stmt.run(...bound);
-          return { meta: { changes: Number(info.changes || 0) } };
+          return { meta: { changes: Number(info.changes || 0), last_row_id: Number(info.lastInsertRowid || 0) } };
         }
       };
       return boundApi;
@@ -605,4 +606,47 @@ test('runtime: creator cannot be blocked/muted, open-room admin-key guessing is 
     env
   });
   assert.equal(delRes.status, 200);
+});
+
+test('runtime: push registration requires membership, excludes sender, handles stale tokens and stops after leaving', { skip: !DatabaseSync }, async () => {
+ const DB=createTestDb(), env={SESSION_SECRET:secret,DB};
+ async function call(path,body,cookie='',method='POST'){
+  return onRequest({request:new Request('https://example.test/api/'+path,{method,headers:{'content-type':'application/json',Cookie:cookie},body:JSON.stringify(body)}),env});
+ }
+ const created=await call('rooms',{name:'Push room',creatorName:'Host',expiresMinutes:60});
+ const host=cookieHeader(created),room=(await created.json()).room.id;
+ const joined=await call('rooms/'+room+'/join',{displayName:'Reader'});
+ const reader=cookieHeader(joined);
+ const token='test_push_token_12345678901234567890';
+ assert.equal((await call('push',{roomId:room,token},reader)).status,503);
+ env.FCM_SERVICE_ACCOUNT='configured-for-registration';
+ assert.equal((await call('push',{roomId:room,token})).status,403);
+ assert.equal((await call('push',{roomId:room,token},reader)).status,200);
+ assert.equal((await call('push',{roomId:room,token:'host_push_token_12345678901234567890'},host)).status,200);
+ const wait=[];
+ const sent=await onRequest({request:new Request('https://example.test/api/rooms/'+room+'/messages',{method:'POST',headers:{'content-type':'application/json',Cookie:host},body:JSON.stringify({text:'Hello push'})}),env:{...env,FCM_SERVICE_ACCOUNT:''},waitUntil(task){wait.push(task)}});
+ const message=(await sent.json()).message;
+ assert.ok(message.id>0);assert.equal(message.isMine,true);assert.equal(message.text,'Hello push');
+ const keys=await crypto.subtle.generateKey({name:'RSASSA-PKCS1-v1_5',modulusLength:2048,publicExponent:new Uint8Array([1,0,1]),hash:'SHA-256'},true,['sign','verify']);
+ const raw=await crypto.subtle.exportKey('pkcs8',keys.privateKey);
+ env.FCM_SERVICE_ACCOUNT=JSON.stringify({project_id:'test-project',client_email:'test@example.test',private_key:'-----BEGIN PRIVATE KEY-----\n'+Buffer.from(raw).toString('base64')+'\n-----END PRIVATE KEY-----'});
+ const requests=[],original=globalThis.fetch;
+ globalThis.fetch=async(url,options)=>{
+  requests.push({url,body:options.body});
+  if(String(url).includes('oauth2.googleapis.com'))return Response.json({access_token:'test-access'});
+  return Response.json({error:{details:[{errorCode:'UNREGISTERED'}]}},{status:404});
+ };
+ try{
+  await sendRoomPush(DB,env,room,message.id);
+  const deliveries=requests.filter(r=>String(r.url).includes('messages:send'));
+  assert.equal(deliveries.length,1,'sender must not get their own push');
+  const payload=JSON.parse(deliveries[0].body).message;
+  assert.equal(payload.token,token);assert.equal(payload.data.body,'Host: Hello push');
+  assert.equal(payload.android.priority,'HIGH');
+  assert.equal(await DB.prepare('SELECT 1 FROM push_subscriptions WHERE token=?').bind(token).first(),null,'remove invalid tokens');
+  assert.equal((await call('push',{roomId:room,token},reader)).status,200);
+  assert.equal((await call('rooms/'+room+'/leave',{},reader)).status,200);
+  requests.length=0;await sendRoomPush(DB,env,room,message.id);
+  assert.equal(requests.length,0,'departed member gets no push');
+ }finally{globalThis.fetch=original;}
 });
