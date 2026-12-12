@@ -202,6 +202,7 @@ public final class MainActivity extends Activity {
     private boolean visible;
     private boolean destroyed;
     private boolean showingAccountForm;
+    private boolean authFromSettings;
     private boolean roomsVisible;
     private boolean appUnlocked;
     private boolean wasBackgrounded;
@@ -368,7 +369,14 @@ public final class MainActivity extends Activity {
             return;
         }
         if (busy) return;
-        if (showingAccountForm) showAccountOptions();
+        if (showingAccountForm) {
+            if (authFromSettings) {
+                authFromSettings = false;
+                showSettings();
+            } else {
+                showAccountOptions();
+            }
+        }
         else if (!moveTaskToBack(false)) finish();
     }
 
@@ -420,9 +428,9 @@ public final class MainActivity extends Activity {
         card.addView(label("Welcome to Husky", 20, cInk(), true));
         card.addView(label("Sign in to keep your username across devices, or continue as a guest.", 14, cMuted()));
         card.addView(space(14));
-        card.addView(waButton("Sign in", true, () -> showAuth(false)));
+        card.addView(waButton("Sign in", true, () -> { authFromSettings = false; showAuth(false); }));
         card.addView(space(8));
-        card.addView(waButton("Create account", false, () -> showAuth(true)));
+        card.addView(waButton("Create account", false, () -> { authFromSettings = false; showAuth(true); }));
         card.addView(space(8));
         card.addView(waButton("Continue as Guest", false, this::continueAsGuest));
         root.addView(card);
@@ -2377,8 +2385,8 @@ public final class MainActivity extends Activity {
                 .setTitle("Account")
                 .setMessage("Sign in to keep your username across devices, or create a new account.")
                 .setNeutralButton("Cancel", null)
-                .setNegativeButton("Sign up", (d, w) -> showAuth(true))
-                .setPositiveButton("Sign in", (d, w) -> showAuth(false))
+                .setNegativeButton("Sign up", (d, w) -> { authFromSettings = true; showAuth(true); })
+                .setPositiveButton("Sign in", (d, w) -> { authFromSettings = true; showAuth(false); })
                 .show();
         }
     }
