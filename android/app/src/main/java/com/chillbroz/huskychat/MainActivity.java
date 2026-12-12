@@ -138,6 +138,29 @@ public final class MainActivity extends Activity {
     private int activeEmojiCat = 0;
     private String cachedGiphyKey = "";
 
+    private static final String[] ACCOUNT_AVATARS = {"🐺", "🐼", "🦊", "🐯", "🐸", "🐨", "🐙", "🚀", "🌟", "🎧", "👾", "🐧"};
+
+    private boolean isDarkMode() {
+        String mode = getPreferences(MODE_PRIVATE).getString("theme_mode", "dark");
+        if ("light".equals(mode)) return false;
+        if ("system".equals(mode)) {
+            int night = getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
+            return night == Configuration.UI_MODE_NIGHT_YES;
+        }
+        return true;
+    }
+
+    private int cBg() { return isDarkMode() ? 0xff0b141a : 0xffefeae2; }
+    private int cBar() { return isDarkMode() ? 0xff0b141a : 0xff008069; }
+    private int cCard() { return isDarkMode() ? 0xff202c33 : Color.WHITE; }
+    private int cOutgoing() { return isDarkMode() ? 0xff005c4b : 0xffd9fdd3; }
+    private int cEvent() { return isDarkMode() ? 0xff182229 : 0xffe1f3fb; }
+    private int cInk() { return isDarkMode() ? 0xffe9edef : 0xff111b21; }
+    private int cMuted() { return isDarkMode() ? 0xff8696a0 : 0xff667781; }
+    private int cDivider() { return isDarkMode() ? 0xff1f2c34 : 0xffe9edef; }
+    private int cHeaderSub() { return isDarkMode() ? 0xff8696a0 : 0xffd9fdd3; }
+
+    private String userAvatar = "";
     private String username = "";
     private boolean signedInAccount;
     private String roomId;
@@ -411,6 +434,7 @@ public final class MainActivity extends Activity {
 
     private void signedIn(JSONObject account) {
         username = account.optString("username");
+        userAvatar = account.optString("avatar", "");
         signedInAccount = !username.isEmpty();
         if (policies.version().equals(getPreferences(MODE_PRIVATE).getString("terms:" + accountKey(), ""))) {
             showRooms();
@@ -483,13 +507,13 @@ public final class MainActivity extends Activity {
         hideKeyboard();
 
         FrameLayout frame = new FrameLayout(this);
-        frame.setBackgroundColor(WA_WALLPAPER);
+        frame.setBackgroundColor(cBg());
 
         LinearLayout page = column();
         frame.addView(page, new FrameLayout.LayoutParams(-1, -1));
 
         LinearLayout topBar = column();
-        topBar.setBackgroundColor(WA_TEAL_DARK);
+        topBar.setBackgroundColor(cBar());
 
         LinearLayout headerRow = row();
         LinearLayout titleCol = column();
@@ -913,11 +937,11 @@ public final class MainActivity extends Activity {
         hideKeyboard();
 
         LinearLayout page = column();
-        page.setBackgroundColor(WA_WALLPAPER);
+        page.setBackgroundColor(cBg());
 
-        // WhatsApp Dark Chat Top Bar (no back arrow — use system Back or Leave icon)
+        // WhatsApp Chat Top Bar (no back/leave arrow — use system Back or Leave in ⋮)
         LinearLayout topBar = row();
-        topBar.setBackgroundColor(WA_TEAL_DARK);
+        topBar.setBackgroundColor(cBar());
 
         String roomName = room.optString("name", roomId);
         TextView avatar = new TextView(this);
@@ -1023,10 +1047,10 @@ public final class MainActivity extends Activity {
         // WhatsApp Bottom Composer Bar
         LinearLayout composerBar = row();
         composerBar.setPadding(dp(8), dp(6), dp(8), dp(6));
-        composerBar.setBackgroundColor(WA_WALLPAPER);
+        composerBar.setBackgroundColor(cBg());
 
         LinearLayout pill = row();
-        pill.setBackground(shape(WA_INCOMING, 24));
+        pill.setBackground(shape(cCard(), 24));
         pill.setPadding(dp(8), dp(2), dp(8), dp(2));
 
         TextView emojiBtn = new TextView(this);
@@ -1978,19 +2002,22 @@ public final class MainActivity extends Activity {
         LinearLayout profileRow = row();
         profileRow.setPadding(dp(4), dp(4), dp(4), dp(14));
         TextView avatar = new TextView(this);
-        String initial = signedInAccount && !username.isEmpty() ? username.substring(0, 1).toUpperCase(Locale.ROOT) : "G";
+        String initial = !userAvatar.isEmpty() ? userAvatar
+            : (signedInAccount && !username.isEmpty() ? username.substring(0, 1).toUpperCase(Locale.ROOT)
+            : ACCOUNT_AVATARS[Math.abs(accountKey().hashCode()) % ACCOUNT_AVATARS.length]);
         avatar.setText(initial);
         avatar.setTextSize(22);
         avatar.setTypeface(Typeface.DEFAULT_BOLD);
         avatar.setTextColor(WHITE);
         avatar.setGravity(Gravity.CENTER);
-        avatar.setBackground(shape(WA_TEAL, 26));
+        avatar.setBackground(shape(AVATAR_COLORS[Math.abs(accountKey().hashCode()) % AVATAR_COLORS.length], 26));
+        avatar.setOnClickListener(v -> showAvatarPicker());
         LinearLayout.LayoutParams avLp = new LinearLayout.LayoutParams(dp(52), dp(52));
         avLp.rightMargin = dp(14);
         profileRow.addView(avatar, avLp);
         LinearLayout pInfo = column();
-        pInfo.addView(label(signedInAccount ? "@" + username : "Guest", 18, WHITE, true));
-        pInfo.addView(label(signedInAccount ? "Signed in across devices" : "Temporary anonymous session", 13, WA_MUTED));
+        pInfo.addView(label(signedInAccount ? "@" + username : "Guest", 18, cInk(), true));
+        pInfo.addView(label("Tap logo to change · " + (signedInAccount ? "Signed in" : "Guest mode"), 13, cMuted()));
         profileRow.addView(pInfo, new LinearLayout.LayoutParams(0, -2, 1));
         root.addView(profileRow);
 
@@ -2050,6 +2077,24 @@ public final class MainActivity extends Activity {
         item.addView(textCol, new LinearLayout.LayoutParams(0, -2, 1));
         item.setOnClickListener(v -> onClick.run());
         return item;
+    }
+
+    private void showAvatarPicker() {
+        new AlertDialog.Builder(this)
+            .setTitle("Choose Husky logo")
+            .setItems(ACCOUNT_AVATARS, (d, idx) -> {
+                String chosen = ACCOUNT_AVATARS[idx];
+                userAvatar = chosen;
+                if (signedInAccount) {
+                    runSilent(() -> api.request("POST", "account/profile", json("avatar", chosen)),
+                        res -> { toast("Logo updated."); showSettings(); }, this::showErrorToast);
+                } else {
+                    toast("Logo updated.");
+                    showSettings();
+                }
+            })
+            .setNegativeButton("Cancel", null)
+            .show();
     }
 
     private void showAccountQuickDialog() {
@@ -2572,12 +2617,12 @@ public final class MainActivity extends Activity {
         hideKeyboard();
 
         LinearLayout page = column();
-        page.setBackgroundColor(WA_WALLPAPER);
+        page.setBackgroundColor(cBg());
 
         LinearLayout header = column();
-        header.setBackgroundColor(WA_TEAL);
+        header.setBackgroundColor(cBar());
         header.addView(label(title, 22, WHITE, true));
-        if (!detail.isEmpty()) header.addView(label(detail, 13, 0xffd9fdd3));
+        if (!detail.isEmpty()) header.addView(label(detail, 13, cHeaderSub()));
         page.addView(header);
 
         ScrollView scroll = new ScrollView(this);
