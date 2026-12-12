@@ -87,6 +87,8 @@ import javax.net.ssl.HttpsURLConnection;
 
 public final class MainActivity extends Activity {
     private static final int WA_TEAL = 0xff00a884;
+    // White button labels need a darker surface than the accent color.
+    private static final int PRIMARY_BUTTON = 0xff008069;
     private static final int WA_TEAL_DARK = 0xff0b141a;
     private static final int WA_TEAL_LIGHT = 0xff202c33;
     private static final int WA_WALLPAPER = 0xff0b141a;
@@ -1211,7 +1213,7 @@ public final class MainActivity extends Activity {
         for (int i = 0; i < EMOJI_CATS.length; i++) {
             final int idx = i;
             TextView chip = label(EMOJI_CATS[i][0], 12, i == activeEmojiCat ? WHITE : WA_TEAL, true);
-            chip.setBackground(shape(i == activeEmojiCat ? WA_TEAL : WA_TEAL_LIGHT, 10));
+            chip.setBackground(shape(i == activeEmojiCat ? PRIMARY_BUTTON : WA_TEAL_LIGHT, 10));
             chip.setPadding(dp(8), dp(4), dp(8), dp(4));
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
             lp.rightMargin = dp(5);
@@ -2830,7 +2832,7 @@ public final class MainActivity extends Activity {
         button.setAllCaps(false);
         button.setMinHeight(dp(46));
         button.setTextColor(primary ? WHITE : WA_TEAL);
-        button.setBackgroundTintList(ColorStateList.valueOf(primary ? WA_TEAL : WA_TEAL_LIGHT));
+        button.setBackgroundTintList(ColorStateList.valueOf(primary ? PRIMARY_BUTTON : WA_TEAL_LIGHT));
         button.setOnClickListener(view -> action.run());
         return button;
     }
