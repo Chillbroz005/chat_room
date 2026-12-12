@@ -155,6 +155,12 @@ public final class MainActivity extends Activity {
         return true;
     }
 
+    private int cHome() { return isDarkMode() ? 0xff0b1014 : Color.WHITE; }
+    private int cHomeSearch() { return isDarkMode() ? 0xff23282c : 0xfff0f2f5; }
+    private int cHomeMuted() { return isDarkMode() ? 0xffadb5bb : 0xff52616b; }
+    private int cNavPill() { return isDarkMode() ? 0xff073e30 : 0xffd6f9d9; }
+    private int cNavIcon() { return isDarkMode() ? 0xffb5ffca : 0xff075e45; }
+
     private int cBg() { return isDarkMode() ? 0xff0b141a : 0xffefeae2; }
     private int cBar() { return isDarkMode() ? 0xff0b141a : 0xff008069; }
     private int cCard() { return isDarkMode() ? 0xff202c33 : Color.WHITE; }
@@ -559,25 +565,27 @@ public final class MainActivity extends Activity {
         hideKeyboard();
 
         FrameLayout frame = new FrameLayout(this);
-        frame.setBackgroundColor(cBg());
+        frame.setBackgroundColor(cHome());
 
         LinearLayout page = column();
         frame.addView(page, new FrameLayout.LayoutParams(-1, -1));
 
         LinearLayout topBar = column();
-        topBar.setBackgroundColor(cBar());
+        topBar.setBackgroundColor(cHome());
 
         LinearLayout headerRow = row();
         LinearLayout titleCol = column();
-        TextView brand = label("Husky", 22, WHITE, true);
+        TextView brand = label("Husky", 28, cInk(), true);
         String homeName = signedInAccount ? "@" + username : (myDisplayName.isEmpty() ? "Guest" : myDisplayName);
-        TextView sub = label(homeName, 12, cHeaderSub());
+        TextView sub = label(homeName, 13, cHomeMuted());
         titleCol.addView(brand);
         titleCol.addView(sub);
         headerRow.addView(titleCol, new LinearLayout.LayoutParams(0, -2, 1));
 
         TextView joinPill = label("Join", 14, cAccent(), true);
-        joinPill.setBackground(shape(cCard(), 16));
+        joinPill.setBackground(shape(cHomeSearch(), 20));
+        joinPill.setMinHeight(dp(44));
+        joinPill.setGravity(Gravity.CENTER);
         joinPill.setPadding(dp(14), dp(7), dp(14), dp(7));
         LinearLayout.LayoutParams jpLp = new LinearLayout.LayoutParams(-2, -2);
         jpLp.rightMargin = dp(4);
@@ -607,13 +615,25 @@ public final class MainActivity extends Activity {
             });
             menu.show();
         });
-        homeMenuBtn.setTextSize(24);
+        homeMenuBtn.setTextSize(30);
+        homeMenuBtn.setTextColor(cInk());
         headerRow.addView(homeMenuBtn);
         topBar.addView(headerRow);
 
         // Inline WhatsApp-style Search Box
-        EditText searchInput = field("🔍  Search rooms or code…", InputType.TYPE_CLASS_TEXT, 48);
-        searchInput.setBackground(shape(cCard(), 22));
+        EditText searchInput = field("Search rooms or code", InputType.TYPE_CLASS_TEXT, 48);
+        searchInput.setBackground(shape(cHomeSearch(), 28));
+        searchInput.setTextSize(17);
+        searchInput.setTextColor(cInk());
+        searchInput.setHintTextColor(cHomeMuted());
+        searchInput.setMinHeight(dp(52));
+        searchInput.setPadding(dp(20), dp(10), dp(20), dp(10));
+        android.graphics.drawable.Drawable searchIcon = getDrawable(R.drawable.ic_search_rooms).mutate();
+        searchIcon.setTint(cHomeMuted());
+        searchIcon.setBounds(0, 0, dp(22), dp(22));
+        searchInput.setCompoundDrawablesRelative(searchIcon, null, null, null);
+        searchInput.setCompoundDrawablePadding(dp(12));
+        ((LinearLayout.LayoutParams) searchInput.getLayoutParams()).topMargin = dp(16);
         searchInput.setText(roomFilter);
         topBar.addView(searchInput);
         page.addView(topBar);
@@ -638,7 +658,10 @@ public final class MainActivity extends Activity {
 
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
+        scroll.setClipToPadding(false);
+        scroll.setPadding(0, dp(8), 0, 0);
         root = column();
+        root.setPadding(0, 0, 0, dp(88));
         scroll.addView(root);
         page.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
 
@@ -653,18 +676,36 @@ public final class MainActivity extends Activity {
 
         // Bottom Navigation: All Rooms | My Rooms | Archived
         LinearLayout bottomNav = row();
-        bottomNav.setBackgroundColor(cBg());
-        bottomNav.setPadding(dp(8), dp(6), dp(8), dp(8));
+        bottomNav.setBackgroundColor(cHome());
+        bottomNav.setPadding(dp(6), dp(8), dp(6), dp(8));
         String[] tabNames = {"All rooms", "My rooms", "Archived"};
         TextView[] tabViews = new TextView[3];
+        LinearLayout[] tabButtons = new LinearLayout[3];
+        ImageView[] tabIcons = new ImageView[3];
+        int[] navIcons = {R.drawable.ic_rooms_nav, R.drawable.ic_my_rooms_nav, R.drawable.ic_archive_nav};
         for (int t = 0; t < 3; t++) {
             final int tabIdx = t;
-            TextView tv = label(tabNames[t], 13, t == activeRoomTab ? cInk() : cMuted(), t == activeRoomTab);
-            tv.setSelected(t == activeRoomTab);
+            LinearLayout tabButton = column();
+            tabButton.setGravity(Gravity.CENTER);
+            tabButton.setMinimumHeight(dp(64));
+            tabButton.setContentDescription(tabNames[t]);
+            tabButton.setSelected(t == activeRoomTab);
+            ImageView icon = new ImageView(this);
+            icon.setImageResource(navIcons[t]);
+            icon.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+            icon.setPadding(dp(15), dp(4), dp(15), dp(4));
+            icon.setImageTintList(ColorStateList.valueOf(t == activeRoomTab ? cNavIcon() : cInk()));
+            icon.setBackground(shape(t == activeRoomTab ? cNavPill() : Color.TRANSPARENT, 18));
+            tabButton.addView(icon, new LinearLayout.LayoutParams(dp(60), dp(32)));
+            TextView tv = label(tabNames[t], 13, cInk(), t == activeRoomTab);
             tv.setGravity(Gravity.CENTER);
-            tv.setPadding(dp(8), dp(10), dp(8), dp(10));
-            tv.setBackground(shape(t == activeRoomTab ? cCard() : Color.TRANSPARENT, 18));
-            tv.setOnClickListener(v -> {
+            tv.setPadding(dp(4), dp(5), dp(4), 0);
+            tv.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            icon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            tabButton.addView(tv);
+            tabButtons[t] = tabButton;
+            tabIcons[t] = icon;
+            tabButton.setOnClickListener(v -> {
                 if (tabIdx == 2) {
                     long nowMs = System.currentTimeMillis();
                     if (activeRoomTab != 2 && nowMs - lastArchiveTapMs > 450) {
@@ -675,33 +716,36 @@ public final class MainActivity extends Activity {
                 }
                 activeRoomTab = tabIdx;
                 for (int k = 0; k < 3; k++) {
-                    tabViews[k].setTextColor(k == activeRoomTab ? cInk() : cMuted());
-                    tabViews[k].setSelected(k == activeRoomTab);
+                    tabViews[k].setTextColor(cInk());
+                    tabButtons[k].setSelected(k == activeRoomTab);
+                    tabIcons[k].setImageTintList(ColorStateList.valueOf(k == activeRoomTab ? cNavIcon() : cInk()));
                     tabViews[k].setTypeface(k == activeRoomTab ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
-                    tabViews[k].setBackground(shape(k == activeRoomTab ? cCard() : Color.TRANSPARENT, 18));
+                    tabIcons[k].setBackground(shape(k == activeRoomTab ? cNavPill() : Color.TRANSPARENT, 18));
                 }
                 renderRoomsList();
             });
             tabViews[t] = tv;
-            bottomNav.addView(tv, new LinearLayout.LayoutParams(0, -2, 1));
+            bottomNav.addView(tabButton, new LinearLayout.LayoutParams(0, -2, 1));
         }
         page.addView(bottomNav);
 
-        TextView fab = new TextView(this);
-        fab.setText("＋");
-        fab.setTextSize(26);
-        fab.setTextColor(WA_TEAL_DARK);
-        fab.setTypeface(Typeface.DEFAULT_BOLD);
-        fab.setGravity(Gravity.CENTER);
+        ImageView fab = new ImageView(this);
+        fab.setImageResource(R.drawable.ic_create_room);
+        fab.setImageTintList(ColorStateList.valueOf(0xff052e1a));
+        fab.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        fab.setPadding(dp(15), dp(15), dp(15), dp(15));
         fab.setContentDescription("Create room");
-        fab.setBackground(shape(WA_FAB, 16));
+        fab.setBackground(shape(0xff00d665, 17));
         fab.setElevation(dp(6));
         fab.setOnClickListener(v -> { if (!busy) showCreateRoomDialog(); });
-        FrameLayout.LayoutParams fabLp = new FrameLayout.LayoutParams(dp(54), dp(54), Gravity.BOTTOM | Gravity.END);
-        fabLp.setMargins(0, 0, dp(18), dp(68));
+        FrameLayout.LayoutParams fabLp = new FrameLayout.LayoutParams(dp(58), dp(58), Gravity.BOTTOM | Gravity.END);
+        fabLp.setMargins(0, 0, dp(16), dp(96));
         frame.addView(fab, fabLp);
 
         applyEdgeToEdgeInsets(frame, topBar, 14, 10, 14, 10);
+        getWindow().setStatusBarColor(cHome());
+        getWindow().setNavigationBarColor(cHome());
+        getWindow().getDecorView().setSystemUiVisibility(isDarkMode() ? 0 : View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
         setContentView(frame);
         frame.requestApplyInsets();
         if (!pendingNotificationRoom.isEmpty()) {
@@ -771,8 +815,9 @@ public final class MainActivity extends Activity {
             long expiresAt = room.optLong("expiresAt");
 
             LinearLayout item = row();
-            item.setPadding(dp(14), dp(12), dp(14), dp(12));
-            item.setBackgroundColor(cBg());
+            item.setPadding(dp(14), dp(13), dp(14), dp(13));
+            item.setMinimumHeight(dp(86));
+            item.setBackgroundColor(cHome());
 
             TextView avatar = new TextView(this);
             String initials = name.isEmpty() ? "H" : name.substring(0, 1).toUpperCase(Locale.ROOT);
@@ -782,20 +827,21 @@ public final class MainActivity extends Activity {
             avatar.setTextColor(WHITE);
             avatar.setGravity(Gravity.CENTER);
             int avatarColor = AVATAR_COLORS[Math.abs(code.hashCode()) % AVATAR_COLORS.length];
-            avatar.setBackground(shape(avatarColor, 24));
-            LinearLayout.LayoutParams avLp = new LinearLayout.LayoutParams(dp(48), dp(48));
+            avatar.setBackground(shape(avatarColor, 26));
+            LinearLayout.LayoutParams avLp = new LinearLayout.LayoutParams(dp(52), dp(52));
             avLp.rightMargin = dp(12);
             item.addView(avatar, avLp);
 
             LinearLayout mid = column();
             String titleLine = name + (locked ? "  🔒" : "");
-            TextView nameView = label(titleLine, 16, cInk(), true);
+            TextView nameView = label(titleLine, 17, cInk(), true);
             nameView.setSingleLine(false);
             mid.addView(nameView);
 
             String meta = (isYourRoom ? "Your room · " : "By " + creator + " · ")
                 + onlineCount + "/" + membersCount + " online";
-            TextView metaView = label(meta, 14, cMuted());
+            TextView metaView = label(meta, 14, cHomeMuted());
+            metaView.setPadding(0, dp(4), 0, 0);
             metaView.setSingleLine(false);
             mid.addView(metaView);
             item.addView(mid, new LinearLayout.LayoutParams(0, -2, 1));
@@ -803,10 +849,10 @@ public final class MainActivity extends Activity {
             LinearLayout right = column();
             right.setGravity(Gravity.END);
             right.setPadding(dp(12), 0, 0, 0);
-            right.addView(label(formatExpiryShort(expiresAt), 13, cMuted()));
+            right.addView(label(formatExpiryShort(expiresAt), 12, cHomeMuted()));
             TextView codePill = label(code, 11, cAccent(), true);
-            codePill.setBackground(shape(cCard(), 8));
-            codePill.setPadding(dp(7), dp(2), dp(7), dp(2));
+            codePill.setBackgroundColor(Color.TRANSPARENT);
+            codePill.setPadding(0, dp(5), 0, 0);
             right.addView(codePill);
             item.addView(right);
 
@@ -2839,6 +2885,9 @@ public final class MainActivity extends Activity {
     // UI HELPERS
     // =========================================================================
     private void applyEdgeToEdgeInsets(View outer, View topBar, int padL, int padT, int padR, int padB) {
+        getWindow().getDecorView().setSystemUiVisibility(0);
+        getWindow().setStatusBarColor(cBar());
+        getWindow().setNavigationBarColor(cBg());
         topBar.setPadding(dp(padL), dp(padT), dp(padR), dp(padB));
         outer.setOnApplyWindowInsetsListener((view, insets) -> {
             var bars = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
