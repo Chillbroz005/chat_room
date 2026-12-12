@@ -26,6 +26,7 @@ import android.os.Bundle;
 import android.os.CancellationSignal;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.Settings;
 import android.text.Editable;
 import android.text.InputFilter;
 import android.text.InputType;
@@ -178,12 +179,18 @@ public final class MainActivity extends Activity {
     private String myDisplayName = "";
     private long replyToId = 0;
     private String rendered = "";
+    private final Map<Long, View> messageViews = new HashMap<>();
+    private final Map<Long, String> messageViewKeys = new HashMap<>();
+    private View pendingSendView;
+    private boolean sending;
+    private long messageMutationVersion;
     private JSONObject currentThread;
     private JSONArray cachedRooms = new JSONArray();
     private String roomFilter = "";
     private int activeRoomTab = 0; // 0 = All Rooms, 1 = My Rooms, 2 = Archived
     private long lastArchiveTapMs = 0;
     private String pendingSharedText = "";
+    private String pendingNotificationRoom = "";
     private boolean busy;
     private boolean refreshing;
     private boolean visible;
@@ -192,13 +199,15 @@ public final class MainActivity extends Activity {
     private boolean appUnlocked;
     private boolean wasBackgrounded;
     private static final int REQ_RINGTONE = 901;
-    private String lastNotifiedMsgKey = "";
+    private final Set<Long> notificationMessageIds = new HashSet<>();
+    private boolean notificationBaselineReady;
+    private Ringtone foregroundAlert;
     private boolean checkedUpdates;
     private int viewVersion;
 
     private final Runnable refresh = new Runnable() {
         @Override public void run() {
-            if (roomId == null) return;
+            if (roomId == null || (!visible && HuskyPush.registered(MainActivity.this, roomId))) return;
             refreshChat();
             main.postDelayed(this, visible ? 4000 : 7000);
         }
@@ -247,7 +256,10 @@ public final class MainActivity extends Activity {
             Uri uri = data.getParcelableExtra(RingtoneManager.EXTRA_RINGTONE_PICKED_URI);
             getPreferences(MODE_PRIVATE).edit()
                 .putString("notif_sound_uri", uri == null ? "" : uri.toString())
+                .putInt("notif_sound_generation", getPreferences(MODE_PRIVATE).getInt("notif_sound_generation", 0) + 1)
                 .apply();
+            ensureMessageChannel();
+            if (uri != null) playNotificationSound();
             toast(uri == null ? "Notification sound set to Silent." : "Notification sound updated.");
         }
     }
@@ -259,6 +271,17 @@ public final class MainActivity extends Activity {
     }
 
     private void handleIncomingIntent(Intent intent) {
+        if (intent != null && intent.hasExtra("notification_room")) {
+            String code = intent.getStringExtra("notification_room");
+            intent.removeExtra("notification_room");
+            if (code != null && code.matches("[A-Z0-9]{6}")) {
+                pendingNotificationRoom = code;
+                if (api != null && root != null && !busy && (!isAppLockEnabled() || appUnlocked)) {
+                    pendingNotificationRoom = "";
+                    if (!code.equals(roomId)) joinRoom(code, "", signedInAccount ? username : "");
+                }
+            }
+        }
         if (intent == null || !Intent.ACTION_SEND.equals(intent.getAction())) return;
         String shared = intent.getStringExtra(Intent.EXTRA_TEXT);
         if (shared == null) {
@@ -282,6 +305,10 @@ public final class MainActivity extends Activity {
     @Override protected void onStart() {
         super.onStart();
         visible = true;
+        HuskyPush.visibleRoom = roomId == null ? "" : roomId;
+        HuskyPush.visibleListener = code -> main.post(() -> {
+            if (visible && code.equals(roomId)) refreshChat();
+        });
         if (wasBackgrounded && isAppLockEnabled()) {
             wasBackgrounded = false;
             appUnlocked = false;
@@ -298,14 +325,17 @@ public final class MainActivity extends Activity {
 
     @Override protected void onStop() {
         visible = false;
+        HuskyPush.visibleRoom = "";
+        HuskyPush.visibleListener = null;
         wasBackgrounded = true;
-        if (roomId == null) main.removeCallbacks(refresh);
+        if (roomId == null || HuskyPush.registered(this, roomId)) main.removeCallbacks(refresh);
         super.onStop();
     }
 
     @Override protected void onDestroy() {
         destroyed = true;
         main.removeCallbacksAndMessages(null);
+        if (foregroundAlert != null) foregroundAlert.stop();
         requests.shutdownNow();
         super.onDestroy();
     }
@@ -514,6 +544,7 @@ public final class MainActivity extends Activity {
     // WHATSAPP-STYLE CHATS LIST (ACTIVE ROOMS)
     // =========================================================================
     private void showRooms() {
+        HuskyPush.clear(this, api);
         roomId = null;
         roomAdminKey = "";
         myRole = "member";
@@ -670,10 +701,17 @@ public final class MainActivity extends Activity {
         fabLp.setMargins(0, 0, dp(18), dp(68));
         frame.addView(fab, fabLp);
 
-        applyEdgeToEdgeInsets(frame, topBar, dp(16), dp(10), dp(8), dp(10));
+        applyEdgeToEdgeInsets(frame, topBar, 14, 10, 14, 10);
         setContentView(frame);
         frame.requestApplyInsets();
-        fetchRooms();
+        if (!pendingNotificationRoom.isEmpty()) {
+            String code = pendingNotificationRoom;
+            pendingNotificationRoom = "";
+            joinRoom(code, "", signedInAccount ? username : "");
+        } else {
+            if (cachedRooms.length() > 0) renderRoomsList();
+            fetchRooms();
+        }
     }
 
     private void fetchRooms() {
@@ -941,6 +979,9 @@ public final class MainActivity extends Activity {
             return;
         }
         roomId = room.optString("id");
+        HuskyPush.visibleRoom = roomId;
+        getPreferences(MODE_PRIVATE).edit().putString("push_account_key", accountKey()).apply();
+        HuskyPush.activate(this, api, roomId);
         JSONObject mem = data.optJSONObject("member");
         if (mem != null) {
             myRole = mem.optString("role", "member");
@@ -952,7 +993,12 @@ public final class MainActivity extends Activity {
             myDisplayName = data.optString("creatorName", username);
         }
         rendered = "";
-        lastNotifiedMsgKey = "";
+        messageViews.clear();
+        messageViewKeys.clear();
+        pendingSendView = null;
+        sending = false;
+        notificationMessageIds.clear();
+        notificationBaselineReady = false;
         currentThread = null;
         replyToId = 0;
         viewVersion++;
@@ -1123,7 +1169,7 @@ public final class MainActivity extends Activity {
         pickerDrawer.setVisibility(View.GONE);
         page.addView(pickerDrawer, new LinearLayout.LayoutParams(-1, dp(250)));
 
-        applyEdgeToEdgeInsets(page, topBar, 10, 8, 6, 8);
+        applyEdgeToEdgeInsets(page, topBar, 14, 8, 14, 8);
         setContentView(page);
         page.setAlpha(0f);
         page.setTranslationX(dp(24));
@@ -1361,12 +1407,16 @@ public final class MainActivity extends Activity {
         String code = roomId;
         String key = roomAdminKey;
         int version = viewVersion;
+        long mutation = messageMutationVersion;
         requests.execute(() -> {
             try {
                 JSONObject data = api.request("GET", "rooms/" + code, null, key);
                 main.post(() -> {
                     refreshing = false;
-                    if (!destroyed && viewVersion == version && roomId != null) displayThread(data);
+                    if (!destroyed && viewVersion == version && roomId != null) {
+                        if (mutation != messageMutationVersion) refreshChat();
+                        else displayThread(data);
+                    }
                 });
             } catch (Exception error) {
                 main.post(() -> {
@@ -1414,7 +1464,7 @@ public final class MainActivity extends Activity {
         }
         mutedBanner.setVisibility(amMuted ? View.VISIBLE : View.GONE);
         composer.setEnabled(!amMuted);
-        sendButton.setEnabled(!amMuted);
+        sendButton.setEnabled(!amMuted && !sending);
 
         long expiresAt = room.optLong("expiresAt");
         String exp = expiresAt > 0 ? formatExpiryShort(expiresAt) : "";
@@ -1426,21 +1476,24 @@ public final class MainActivity extends Activity {
         if (snapshot.equals(rendered)) return;
         boolean wasEmpty = rendered.isEmpty();
         rendered = snapshot;
-        if (entries != null && entries.length() > 0) {
-            JSONObject last = entries.optJSONObject(entries.length() - 1);
-            if (last != null) {
-                String msgKey = roomId + ":" + last.optLong("id");
-                if (!wasEmpty && !msgKey.equals(lastNotifiedMsgKey)
-                    && !last.optBoolean("isMine") && !"event".equals(last.optString("kind"))) {
-                    if (visible) playNotificationSound();
-                    else postSystemNotification(
-                        room.optString("name", "Husky"),
-                        last.optString("displayName", "Member") + ": "
-                            + ("gif".equals(last.optString("kind")) ? "Sent a GIF/Sticker" : last.optString("text", ""))
-                    );
+        if (entries != null) {
+            boolean incoming = false;
+            for (int i = 0; i < entries.length(); i++) {
+                JSONObject message = entries.optJSONObject(i);
+                if (message == null || "event".equals(message.optString("kind"))) continue;
+                long id = message.optLong("id");
+                if (id <= 0 || !notificationMessageIds.add(id)) continue;
+                if (!notificationBaselineReady || message.optBoolean("isMine")) continue;
+                incoming = true;
+                if (!visible && !HuskyPush.registered(this, roomId)) {
+                    String body = message.optString("displayName", "Member") + ": "
+                        + ("gif".equals(message.optString("kind"))
+                            ? "Sent a GIF/Sticker" : message.optString("text", ""));
+                    postSystemNotification(room.optString("name", "Husky"), body);
                 }
-                lastNotifiedMsgKey = msgKey;
             }
+            notificationBaselineReady = true;
+            if (incoming && visible) playNotificationSound();
         }
 
         Map<Long, JSONObject> byId = new HashMap<>();
@@ -1453,8 +1506,20 @@ public final class MainActivity extends Activity {
 
         boolean nearBottom = messages.getHeight() - thread.getHeight() - thread.getScrollY() < dp(80);
         int scrollPosition = thread.getScrollY();
-        messages.removeAllViews();
         Set<String> blocked = blockedSenders();
+        Set<Long> wanted = new HashSet<>();
+        for (JSONObject message : byId.values()) {
+            if ("event".equals(message.optString("kind")) || message.optBoolean("isMine")
+                || !blocked.contains(message.optString("senderId"))) wanted.add(message.optLong("id"));
+        }
+        for (Long oldId : new HashSet<>(messageViews.keySet())) {
+            if (!wanted.contains(oldId)) {
+                messages.removeView(messageViews.remove(oldId));
+                messageViewKeys.remove(oldId);
+            }
+        }
+        if (messageViews.isEmpty()) messages.removeAllViews();
+        int messageIndex = 0;
 
         if (entries == null || entries.length() == 0) {
             TextView empty = label("No messages yet. Say hello!", 13, cMuted());
@@ -1469,6 +1534,15 @@ public final class MainActivity extends Activity {
                 JSONObject message = entries.optJSONObject(i);
                 if (message == null) continue;
                 String kind = message.optString("kind", "text");
+                if (!wanted.contains(message.optLong("id"))) continue;
+                long messageId = message.optLong("id");
+                JSONObject quoted = byId.get(message.optLong("replyToId"));
+                String viewKey = message.toString() + (quoted == null ? "" : quoted.toString());
+                View existing = messageViews.get(messageId);
+                if (existing != null && viewKey.equals(messageViewKeys.get(messageId))) {
+                    placeMessageView(existing, messageIndex++);
+                    continue;
+                }
                 if ("event".equals(kind)) {
                     TextView event = label(message.optString("text"), 12, cMuted());
                     event.setBackground(shape(cEvent(), 10));
@@ -1476,7 +1550,8 @@ public final class MainActivity extends Activity {
                     LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
                     lp.gravity = Gravity.CENTER_HORIZONTAL;
                     lp.setMargins(0, dp(4), 0, dp(4));
-                    messages.addView(event, lp);
+                    event.setLayoutParams(lp);
+                    rememberMessageView(messageId, viewKey, event, messageIndex++);
                     continue;
                 }
                 boolean mine = message.optBoolean("isMine");
@@ -1556,13 +1631,27 @@ public final class MainActivity extends Activity {
                 }
 
                 attachWhatsAppSwipeAndHold(bubble, message, touchSlop);
-                messages.addView(bubble);
+                rememberMessageView(messageId, viewKey, bubble, messageIndex++);
             }
         }
+        if (pendingSendView != null) placeMessageView(pendingSendView, messages.getChildCount());
         thread.post(() -> {
             if (nearBottom) thread.fullScroll(View.FOCUS_DOWN);
             else thread.scrollTo(0, scrollPosition);
         });
+    }
+
+    private void placeMessageView(View view, int index) {
+        if (view.getParent() == messages && messages.indexOfChild(view) == index) return;
+        if (view.getParent() == messages) messages.removeView(view);
+        messages.addView(view, Math.min(index, messages.getChildCount()));
+    }
+
+    private void rememberMessageView(long id, String key, View view, int index) {
+        View old = messageViews.put(id, view);
+        if (old != null) messages.removeView(old);
+        messageViewKeys.put(id, key);
+        placeMessageView(view, index);
     }
 
     private void attachWhatsAppSwipeAndHold(View bubble, JSONObject message, int touchSlop) {
@@ -1997,25 +2086,61 @@ public final class MainActivity extends Activity {
     }
 
     private void send() {
-        if (busy || roomId == null) return;
+        if (sending || roomId == null) return;
         String text = value(composer);
         if (text.isEmpty()) return;
-        String code = roomId;
-        String key = roomAdminKey;
+        String code = roomId, key = roomAdminKey;
+        int version = viewVersion;
         long rId = replyToId;
         EditText activeComposer = composer;
+        sending = true;
         sendButton.setEnabled(false);
+        LinearLayout pending = column();
+        pending.setBackground(shape(cOutgoing(), 14));
+        pending.setPadding(dp(11), dp(7), dp(11), dp(6));
+        pending.setLayoutParams(bubbleLayout(true));
+        pending.addView(label(text, 15, cInk()));
+        pending.addView(label("Sending…", 13, cMuted()));
+        pendingSendView = pending;
+        messages.addView(pending);
+        thread.post(() -> thread.fullScroll(View.FOCUS_DOWN));
         JSONObject body = rId > 0
             ? json("text", text, "kind", "text", "replyToId", rId)
             : json("text", text, "kind", "text");
-        run(() -> api.request("POST", "rooms/" + code + "/messages", body, key), data -> {
-            if (value(activeComposer).equals(text)) activeComposer.setText("");
-            clearReply();
-            sendButton.setEnabled(true);
-            refreshChat();
-        }, error -> {
-            sendButton.setEnabled(true);
-            showErrorToast(error);
+        requests.execute(() -> {
+            try {
+                JSONObject response = api.request("POST", "rooms/" + code + "/messages", body, key);
+                main.post(() -> {
+                    if (destroyed || version != viewVersion || !code.equals(roomId)) return;
+                    sending = false;
+                    if (pendingSendView != null) messages.removeView(pendingSendView);
+                    pendingSendView = null;
+                    if (value(activeComposer).equals(text)) activeComposer.setText("");
+                    clearReply();
+                    sendButton.setEnabled(true);
+                    messageMutationVersion++;
+                    JSONObject confirmed = response.optJSONObject("message");
+                    if (confirmed != null && currentThread != null) {
+                        JSONArray items = currentThread.optJSONArray("messages");
+                        boolean present = false;
+                        if (items != null) {
+                            for (int i = 0; i < items.length(); i++)
+                                if (items.optJSONObject(i) != null && items.optJSONObject(i).optLong("id") == confirmed.optLong("id")) present = true;
+                            if (!present) items.put(confirmed);
+                            displayThread(currentThread);
+                        } else refreshChat();
+                    } else refreshChat();
+                });
+            } catch (Exception error) {
+                main.post(() -> {
+                    if (destroyed || version != viewVersion || !code.equals(roomId)) return;
+                    sending = false;
+                    if (pendingSendView != null) messages.removeView(pendingSendView);
+                    pendingSendView = null;
+                    sendButton.setEnabled(true);
+                    showErrorToast(error);
+                });
+            }
         });
     }
 
@@ -2176,11 +2301,30 @@ public final class MainActivity extends Activity {
         notifToggle.setChecked(getPreferences(MODE_PRIVATE).getBoolean("notif_enabled", true));
         notifToggle.setOnCheckedChangeListener((btn, checked) -> {
             getPreferences(MODE_PRIVATE).edit().putBoolean("notif_enabled", checked).apply();
+            if (checked && roomId != null) HuskyPush.activate(this, api, roomId);
+            else if (!checked) HuskyPush.clear(this, api);
             toast(checked ? "Message notifications enabled." : "Message notifications muted.");
         });
         box.addView(notifToggle);
         box.addView(space(8));
         box.addView(waButton("Select notification sound", false, this::pickNotificationSound));
+        box.addView(waButton("Android notification settings", false, this::openNotificationSettings));
+        box.addView(waButton("Send test notification", true, () -> {
+            NotificationManager manager = getSystemService(NotificationManager.class);
+            String channel = ensureMessageChannel();
+            if (manager == null || !manager.areNotificationsEnabled()
+                || manager.getNotificationChannel(channel).getImportance() == NotificationManager.IMPORTANCE_NONE) {
+                toast("Notifications are blocked. Enable them in Android notification settings.");
+                openNotificationSettings();
+                return;
+            }
+            if (!getPreferences(MODE_PRIVATE).getBoolean("notif_enabled", true)) {
+                toast("Enable message notification alerts first.");
+                return;
+            }
+            postSystemNotification("Husky notification test", "Message previews and the selected sound are ready to test.");
+            toast("Test sent. Check your notification shade.");
+        }));
         new AlertDialog.Builder(this)
             .setTitle("Notifications")
             .setView(box)
@@ -2362,39 +2506,23 @@ public final class MainActivity extends Activity {
         } catch (Exception ignored) {}
     }
 
-    private void postSystemNotification(String title, String body) {
-        if (!getPreferences(MODE_PRIVATE).getBoolean("notif_enabled", true)) return;
-        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return;
+    private String ensureMessageChannel() { return HuskyNotifications.ensureMessageChannel(this); }
+    private AudioAttributes notificationAudioAttributes() { return HuskyNotifications.notificationAudioAttributes(); }
+    private void openNotificationSettings() {
+        String channel = ensureMessageChannel();
         try {
-            NotificationManager nm = getSystemService(NotificationManager.class);
-            if (nm == null) return;
-            String channelId = "husky_messages";
-            NotificationChannel ch = new NotificationChannel(channelId, "Room messages", NotificationManager.IMPORTANCE_HIGH);
-            String saved = getPreferences(MODE_PRIVATE).getString("notif_sound_uri", null);
-            Uri sound = saved == null
-                ? RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
-                : (saved.isEmpty() ? null : Uri.parse(saved));
-            if (sound != null) {
-                ch.setSound(sound, new AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_NOTIFICATION)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                    .build());
-            } else {
-                ch.setSound(null, null);
-            }
-            nm.createNotificationChannel(ch);
+            startActivity(new Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                .putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName())
+                .putExtra(Settings.EXTRA_CHANNEL_ID, channel));
+        } catch (ActivityNotFoundException unavailable) {
+            startActivity(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                .putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName()));
+        }
+    }
 
-            Intent open = new Intent(this, MainActivity.class).setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-            PendingIntent pi = PendingIntent.getActivity(this, 0, open, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-            Notification n = new Notification.Builder(this, channelId)
-                .setSmallIcon(R.drawable.ic_husky)
-                .setContentTitle(title)
-                .setContentText(body)
-                .setAutoCancel(true)
-                .setContentIntent(pi)
-                .build();
-            nm.notify((int) (System.currentTimeMillis() & 0x7fffffff), n);
-        } catch (Exception ignored) {}
+
+    private void postSystemNotification(String title, String body) {
+        HuskyNotifications.postSystemNotification(this, title, body, "poll:" + roomId);
     }
 
     private static String sha256Hex(String input) {
@@ -2441,19 +2569,27 @@ public final class MainActivity extends Activity {
     private void playNotificationSound() {
         if (!getPreferences(MODE_PRIVATE).getBoolean("notif_enabled", true)) return;
         try {
-            String saved = getPreferences(MODE_PRIVATE).getString("notif_sound_uri", null);
-            Uri uri = saved == null
-                ? RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
-                : (saved.isEmpty() ? null : Uri.parse(saved));
+            NotificationManager manager = getSystemService(NotificationManager.class);
+            if (manager == null || !manager.areNotificationsEnabled()) return;
+            NotificationChannel channel = manager.getNotificationChannel(ensureMessageChannel());
+            if (channel == null || channel.getImportance() < NotificationManager.IMPORTANCE_DEFAULT) return;
+            Uri uri = channel.getSound();
             if (uri == null) return;
-            Ringtone r = RingtoneManager.getRingtone(this, uri);
-            if (r != null) r.play();
-        } catch (Exception ignored) {}
+            if (foregroundAlert != null) foregroundAlert.stop();
+            foregroundAlert = RingtoneManager.getRingtone(this, uri);
+            if (foregroundAlert != null) {
+                foregroundAlert.setAudioAttributes(notificationAudioAttributes());
+                foregroundAlert.play();
+            }
+        } catch (Exception error) {
+            android.util.Log.w("HuskyNotifications", "Could not play message sound", error);
+        }
     }
 
     private void signOut() {
         run(() -> {
             JSONObject response = api.request("POST", "account/logout", json());
+            HuskyPush.clear(this, api);
             api.forgetSession();
             return response;
         }, data -> {

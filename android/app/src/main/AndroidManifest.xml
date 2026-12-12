@@ -22,6 +22,9 @@
                 <data android:mimeType="text/plain" />
             </intent-filter>
         </activity>
+        <service android:name=".HuskyMessagingService" android:exported="false">
+            <intent-filter><action android:name="com.google.firebase.MESSAGING_EVENT" /></intent-filter>
+        </service>
         <provider
             android:name=".ApkFileProvider"
             android:authorities="com.chillbroz.huskychat.apkprovider"
