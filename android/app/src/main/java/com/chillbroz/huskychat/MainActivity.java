@@ -686,6 +686,25 @@ public final class MainActivity extends Activity {
         root = column();
         root.setPadding(0, 0, 0, dp(88));
         scroll.addView(root);
+        final float[] pullStartY = {-1f};
+        scroll.setOnTouchListener((v, ev) -> {
+            int action = ev.getActionMasked();
+            if (action == MotionEvent.ACTION_DOWN) {
+                pullStartY[0] = scroll.getScrollY() == 0 ? ev.getRawY() : -1f;
+            } else if (action == MotionEvent.ACTION_MOVE && pullStartY[0] < 0 && scroll.getScrollY() == 0) {
+                pullStartY[0] = ev.getRawY();
+            } else if (action == MotionEvent.ACTION_UP && pullStartY[0] >= 0) {
+                float dy = ev.getRawY() - pullStartY[0];
+                pullStartY[0] = -1f;
+                if (scroll.getScrollY() == 0 && dy > dp(72)) {
+                    toast("Refreshing rooms…");
+                    fetchRooms();
+                }
+            } else if (action == MotionEvent.ACTION_CANCEL) {
+                pullStartY[0] = -1f;
+            }
+            return false;
+        });
         page.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
 
         searchInput.addTextChangedListener(new TextWatcher() {
