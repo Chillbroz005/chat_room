@@ -198,12 +198,23 @@ public final class MainActivity extends Activity {
         }
     };
 
+    private static boolean isEmulator() {
+        return Build.FINGERPRINT.startsWith("generic")
+            || Build.FINGERPRINT.startsWith("unknown")
+            || Build.MODEL.contains("google_sdk")
+            || Build.MODEL.contains("Emulator")
+            || Build.MODEL.contains("Android SDK built for x86")
+            || Build.HARDWARE.contains("ranchu")
+            || Build.HARDWARE.contains("goldfish")
+            || Build.PRODUCT.contains("sdk_gphone");
+    }
+
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
-        getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        if (!isEmulator()) getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         policies = new PolicyDocuments(this);
         if (Build.VERSION.SDK_INT >= 33) {
-            setRecentsScreenshotEnabled(false);
+            if (!isEmulator()) setRecentsScreenshotEnabled(false);
             getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
                 OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::navigateBack);
         }
