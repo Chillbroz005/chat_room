@@ -461,50 +461,7 @@ button:disabled, .btn:disabled, .tool:disabled {
 </style>
 
 
-<style id="restore-active-room-table">
-/* Restore the original tabular layout for Active rooms on mobile. */
-@media (max-width: 600px) {
-  .rooms-wrap .room-table-wrap {
-    overflow-x: auto !important;
-    overflow-y: hidden;
-    border: 1px solid var(--line);
-    background: var(--card, #fff);
-    -webkit-overflow-scrolling: touch;
-  }
-  .rooms-wrap .room-table {
-    display: table !important;
-    width: max-content !important;
-    min-width: 680px;
-    table-layout: auto !important;
-  }
-  .rooms-wrap .room-table thead { display: table-header-group !important; }
-  .rooms-wrap .room-table tbody { display: table-row-group !important; }
-  .rooms-wrap .room-table tr {
-    display: table-row !important;
-    padding: 0 !important;
-    border: 0 !important;
-    border-radius: 0 !important;
-    box-shadow: none !important;
-  }
-  .rooms-wrap .room-table th,
-  .rooms-wrap .room-table td {
-    display: table-cell !important;
-    width: auto !important;
-    min-width: 0;
-    padding: 8px 7px !important;
-    font-size: 11px !important;
-    text-align: left;
-    white-space: nowrap !important;
-    overflow-wrap: normal !important;
-  }
-  .rooms-wrap .room-table .room-join .btn {
-    width: auto;
-    min-width: 60px;
-    padding: 7px 9px;
-    font-size: 11px;
-  }
-}
-</style>
+
 
   <style id="chatroom-layout-contrast-fixes">
     /* Header: keep Guest/account and Home controls visible without overlap. */
@@ -742,6 +699,51 @@ button:disabled, .btn:disabled, .tool:disabled {
       #theme-toggle{padding:6px 7px}
     }
   </style>
+
+
+<style id="readability">
+/* Keep readable text and surfaces paired across all three designs. */
+:root { --muted:#606579; }
+body.design-horizon { --muted:#59677e; }
+body.theme-dark { --muted:#b6bdd0; }
+body.design-horizon.theme-dark { --muted:#b6c2d6; }
+body { line-height:1.5; }
+.desc,.hero p,.side p,.settings-help { line-height:1.6; }
+.bubble { font-size:16px;line-height:1.55; }
+.message .msg-time { font-size:13px;line-height:1.4;color:var(--muted);gap:6px; }
+.msg-name,.counter,.field-hint,.master-hint,.step,.room-time { color:var(--muted);font-size:13px;line-height:1.5; }
+.input::placeholder,.textarea::placeholder { color:var(--muted);opacity:1; }
+.chat-toolbar strong { color:var(--ink); }
+.room-table th,.room-table td,.room-table .room-sub,.room-table .room-name { font-size:13px;line-height:1.5; }
+.btn.green { background:#237b54; }
+body.design-studio .btn { background:#b43d2b; }
+body.design-studio .btn.green { background:#237b54; }
+body.design-studio .btn.secondary { background:#e8e5dc;color:#39372f; }
+body.theme-dark .label,body.theme-dark.design-horizon .label { color:#dce3ef; }
+body.theme-dark .modal { background:#202337;color:var(--ink); }
+body.theme-dark .modal p { color:var(--muted); }
+body.theme-dark .share-platform { background:#292d42;color:var(--ink);border-color:#535b73; }
+body.theme-dark .room-name-link,body.theme-dark .room-table .room-code { color:#c4baff; }
+body.theme-dark .join-tips strong,body.theme-dark .mention-hint b { color:#c4baff; }
+:where(button,a,input,textarea,select,summary):focus-visible { outline:3px solid #5644cb;outline-offset:3px; }
+body.theme-dark :where(button,a,input,textarea,select,summary):focus-visible { outline-color:#c4baff; }
+.room-mobile-list { display:none; }
+@media(max-width:600px) {
+  .rooms-wrap .room-table-wrap { display:none; }
+  .room-mobile-list { display:grid;gap:12px; }
+  .room-mobile-card { border:1px solid var(--line);border-radius:12px;padding:14px;background:#fff;min-width:0; }
+  body.theme-dark .room-mobile-card { background:#202337; }
+  .room-mobile-head { display:flex;align-items:center;justify-content:space-between;gap:12px; }
+  .room-mobile-head strong { font-size:16px;overflow-wrap:anywhere;min-width:0; }
+  .room-mobile-head .btn { flex:none;min-height:44px;min-width:64px; }
+  .room-mobile-card p { margin:8px 0;color:var(--muted);font-size:14px; }
+  .room-mobile-card summary { cursor:pointer;min-height:44px;display:list-item;padding:10px 0; }
+  .room-mobile-card dl { display:grid;grid-template-columns:auto minmax(0,1fr);gap:8px 12px;margin:8px 0;font-size:14px; }
+  .room-mobile-card dt { color:var(--muted); }
+  .room-mobile-card dd { margin:0;overflow-wrap:anywhere; }
+  .tool,.btn.small { min-height:44px; }
+}
+</style>
 
 </head>
 <body>
