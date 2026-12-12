@@ -62,6 +62,8 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.net.URI;
 import java.net.URLEncoder;
@@ -2559,24 +2561,89 @@ public final class MainActivity extends Activity {
                 main.post(() -> {
                     if (destroyed) return;
                     if (finalCode > BuildConfig.VERSION_CODE && !finalUrl.isEmpty()) {
-                        new AlertDialog.Builder(this)
-                            .setTitle("Update available (" + tag + ")")
-                            .setMessage("A newer version of Husky is available on GitHub (current v" + BuildConfig.VERSION_NAME + ").")
-                            .setNegativeButton("Later", null)
-                            .setPositiveButton("Download APK", (d, w) -> {
-                                try {
-                                    startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(finalUrl)));
-                                } catch (ActivityNotFoundException e) {
-                                    toast("Open in browser: " + finalUrl);
-                                }
-                            })
-                            .show();
+                        var prefs = getPreferences(MODE_PRIVATE);
+                        int seenCode = prefs.getInt("update_seen_code", 0);
+                        long seenAt = prefs.getLong("update_seen_at", 0L);
+                        if (seenCode != finalCode || seenAt <= 0L) {
+                            seenAt = System.currentTimeMillis();
+                            prefs.edit().putInt("update_seen_code", finalCode).putLong("update_seen_at", seenAt).apply();
+                        }
+                        long daysElapsed = (System.currentTimeMillis() - seenAt) / 86400000L;
+                        boolean force = daysElapsed >= 7;
+                        AlertDialog.Builder b = new AlertDialog.Builder(this)
+                            .setTitle(force ? "Update required (" + tag + ")" : "Update available (" + tag + ")")
+                            .setMessage(force
+                                ? "This version of Husky is over 7 days behind. Please update now to continue."
+                                : "A newer version of Husky is ready (current v" + BuildConfig.VERSION_NAME + "). Update within " + Math.max(1, 7 - daysElapsed) + " day(s).")
+                            .setCancelable(!force)
+                            .setPositiveButton("Update now", (d, w) -> downloadAndInstallApk(finalUrl, force));
+                        if (!force) b.setNegativeButton("Later", null);
+                        b.show();
                     } else if (!silent) {
                         toast("Husky is up to date (v" + BuildConfig.VERSION_NAME + ").");
                     }
                 });
             } catch (Exception ignored) {
                 if (!silent) main.post(() -> toast("Could not check for updates right now."));
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
+        });
+    }
+
+    private void downloadAndInstallApk(String apkUrl, boolean force) {
+        if (!getPackageManager().canRequestPackageInstalls()) {
+            toast("Allow Husky to install updates, then tap Update now.");
+            startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                Uri.parse("package:" + getPackageName())));
+            return;
+        }
+        AlertDialog progress = new AlertDialog.Builder(this)
+            .setTitle("Downloading update…")
+            .setMessage("Please wait while Husky downloads the latest version.")
+            .setCancelable(false)
+            .create();
+        progress.show();
+        requests.execute(() -> {
+            HttpsURLConnection conn = null;
+            try {
+                String currentUrl = apkUrl;
+                for (int hops = 0; hops < 5; hops++) {
+                    conn = (HttpsURLConnection) URI.create(currentUrl).toURL().openConnection();
+                    conn.setConnectTimeout(15000);
+                    conn.setReadTimeout(30000);
+                    conn.setInstanceFollowRedirects(false);
+                    int code = conn.getResponseCode();
+                    if (code >= 300 && code < 400) {
+                        String next = conn.getHeaderField("Location");
+                        conn.disconnect();
+                        if (next == null || next.isEmpty()) break;
+                        currentUrl = next;
+                        continue;
+                    }
+                    break;
+                }
+                if (conn == null || conn.getResponseCode() != 200) throw new Exception("Download failed.");
+                File outFile = new File(getCacheDir(), "update.apk");
+                try (InputStream in = conn.getInputStream(); FileOutputStream fos = new FileOutputStream(outFile)) {
+                    byte[] buf = new byte[8192];
+                    int n;
+                    while ((n = in.read(buf)) != -1) fos.write(buf, 0, n);
+                }
+                main.post(() -> {
+                    progress.dismiss();
+                    Uri contentUri = Uri.parse("content://" + ApkFileProvider.AUTHORITY + "/update.apk");
+                    Intent install = new Intent(Intent.ACTION_VIEW)
+                        .setDataAndType(contentUri, "application/vnd.android.package-archive")
+                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+                    startActivity(install);
+                });
+            } catch (Exception e) {
+                main.post(() -> {
+                    progress.dismiss();
+                    toast("Update download failed. Please try again.");
+                    if (force) checkForUpdates(false);
+                });
             } finally {
                 if (conn != null) conn.disconnect();
             }
