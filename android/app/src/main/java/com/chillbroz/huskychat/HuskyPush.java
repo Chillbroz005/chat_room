@@ -4,53 +4,55 @@ import android.content.SharedPreferences;
 import com.google.firebase.FirebaseApp;
 import com.google.firebase.messaging.FirebaseMessaging;
 import org.json.JSONObject;
+import org.json.JSONArray;
+import java.util.Set;
+import java.util.HashSet;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 final class HuskyPush {
-    private static final ExecutorService TASKS = Executors.newSingleThreadExecutor();
-    static volatile String visibleRoom = "";
+    private static final ExecutorService TASKS=Executors.newSingleThreadExecutor();
+    static volatile String visibleRoom="";
     static volatile java.util.function.Consumer<String> visibleListener;
-    static SharedPreferences prefs(Context context) { return context.getSharedPreferences("MainActivity", Context.MODE_PRIVATE); }
-    static boolean configured(Context context) { return !FirebaseApp.getApps(context).isEmpty(); }
-    static boolean registered(Context context, String room) { return !room.isEmpty() && room.equals(prefs(context).getString("push_registered_room", "")); }
-    static void activate(Context context, HuskyApi api, String room) {
-        Context app = context.getApplicationContext();
-        prefs(app).edit().putString("push_room", room).apply();
-        sync(app, api);
+    static SharedPreferences prefs(Context c){return c.getSharedPreferences("MainActivity",Context.MODE_PRIVATE);}
+    static boolean configured(Context c){return !FirebaseApp.getApps(c).isEmpty();}
+    static boolean registered(Context c,String room){return !room.isEmpty()&&prefs(c).getStringSet("push_registered_rooms",Set.of()).contains(room);}
+    static void activate(Context c,HuskyApi api,String room){
+        Set<String> joined=new HashSet<>(prefs(c).getStringSet("push_rooms",Set.of()));
+        joined.add(room);prefs(c).edit().putStringSet("push_rooms",joined).apply();sync(c,api);
     }
-    static void sync(Context context, HuskyApi api) {
-        Context app = context.getApplicationContext();
-        if (!configured(app)) return;
-        if (!prefs(app).getBoolean("notif_enabled", true)) { clear(app, api); return; }
-        String room = prefs(app).getString("push_room", "");
-        if (room.isEmpty()) return;
-        FirebaseMessaging.getInstance().getToken().addOnSuccessListener(token -> {
-            prefs(app).edit().putString("push_token", token).apply();
-            register(app, api, room, token);
-        }).addOnFailureListener(error -> android.util.Log.w("HuskyPush", "Push token unavailable"));
+    static void sync(Context context,HuskyApi api){
+        Context app=context.getApplicationContext();
+        if(!configured(app)||api==null)return;
+        FirebaseMessaging.getInstance().getToken().addOnSuccessListener(token->{
+            prefs(app).edit().putString("push_token",token).apply();
+            register(app,api,token);
+        }).addOnFailureListener(error->android.util.Log.w("HuskyPush","Push token unavailable"));
     }
-    static void register(Context app, HuskyApi api, String room, String token) {
-        TASKS.execute(() -> {
-            if (!room.equals(prefs(app).getString("push_room", ""))) return;
-            try {
-                api.request("POST", "push", new JSONObject().put("roomId", room).put("token", token));
-                if (room.equals(prefs(app).getString("push_room", "")))
-                    prefs(app).edit().putString("push_registered_room", room).apply();
-            } catch (Exception error) {
-                prefs(app).edit().remove("push_registered_room").apply();
-                android.util.Log.w("HuskyPush", "Push registration unavailable");
+    static void register(Context app,HuskyApi api,String token){
+        String profile=prefs(app).getString("room_profile","");
+        TASKS.execute(()->{
+            if(!profile.equals(prefs(app).getString("room_profile","")))return;
+            try{
+                JSONObject response=api.request("POST","push",new JSONObject().put("allRooms",true).put("token",token));
+                Set<String> rooms=new HashSet<>();JSONArray values=response.optJSONArray("rooms");
+                if(values!=null)for(int i=0;i<values.length();i++)rooms.add(values.optString(i));
+                if(profile.equals(prefs(app).getString("room_profile","")))prefs(app).edit().putStringSet("push_rooms",rooms).putStringSet("push_registered_rooms",rooms).apply();
+            }catch(Exception error){
+                prefs(app).edit().remove("push_registered_rooms").apply();
+                android.util.Log.w("HuskyPush","Push registration unavailable");
             }
         });
     }
-    static void clear(Context context, HuskyApi api) {
-        Context app=context.getApplicationContext();
-        String token=prefs(app).getString("push_token", "");
-        prefs(app).edit().remove("push_room").remove("push_registered_room").apply();
-        visibleRoom="";
-        if (!token.isEmpty() && api != null) TASKS.execute(() -> {
-            try { api.request("DELETE", "push", new JSONObject().put("token", token)); }
-            catch (Exception error) { android.util.Log.w("HuskyPush", "Push unsubscribe unavailable"); }
-        });
+    static void forgetRoom(Context c,String room){
+        Set<String> rooms=new HashSet<>(prefs(c).getStringSet("push_rooms",Set.of()));rooms.remove(room);
+        Set<String> registered=new HashSet<>(prefs(c).getStringSet("push_registered_rooms",Set.of()));registered.remove(room);
+        prefs(c).edit().putStringSet("push_rooms",rooms).putStringSet("push_registered_rooms",registered).apply();
+        RoomState.cancel(c,room);
+    }
+    static void clear(Context context,HuskyApi api){
+        Context app=context.getApplicationContext();String token=prefs(app).getString("push_token","");
+        prefs(app).edit().remove("push_rooms").remove("push_registered_rooms").remove("push_room").apply();visibleRoom="";
+        if(!token.isEmpty()&&api!=null)TASKS.execute(()->{try{api.request("DELETE","push",new JSONObject().put("token",token));}catch(Exception error){android.util.Log.w("HuskyPush","Push unsubscribe unavailable");}});
     }
 }

@@ -31,7 +31,13 @@ final class HuskyNotifications {
             .build();
     }
 
-    static void postSystemNotification(android.content.Context context, String title, String body, String tag) {
+    static void postSystemNotification(android.content.Context context,String title,String body,String tag){
+        postSystemNotification(context,title,body,tag,false,false);
+    }
+    static void postSystemNotification(android.content.Context context, String title, String body, String tag, boolean locked, boolean mentioned) {
+        String room=tag.split(":")[0];
+        if(room.matches("[A-Z0-9]{6}")&&!RoomState.alert(context,room,mentioned))return;
+        if(!RoomRules.preview(context.getSharedPreferences("MainActivity",android.content.Context.MODE_PRIVATE).getBoolean("notif_preview",true),locked||RoomState.locked(context,room)))body="Message received";
         if (!context.getSharedPreferences("MainActivity", android.content.Context.MODE_PRIVATE).getBoolean("notif_enabled", true)) return;
         if (Build.VERSION.SDK_INT >= 33 && context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return;
         try {
@@ -39,20 +45,21 @@ final class HuskyNotifications {
             if (nm == null || !nm.areNotificationsEnabled()) return;
             String channelId = ensureMessageChannel(context);
             Intent open = new Intent(context, MainActivity.class).setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-            String room = tag.split(":")[0];
+
             if (room.matches("[A-Z0-9]{6}")) open.putExtra("notification_room", room);
-            PendingIntent pi = PendingIntent.getActivity(context, 0, open, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+            PendingIntent pi = PendingIntent.getActivity(context, room.hashCode(), open, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
             Notification n = new Notification.Builder(context, channelId)
-                .setSmallIcon(R.drawable.ic_husky)
+                .setSmallIcon(R.drawable.ic_husky_notification)
                 .setContentTitle(title)
                 .setContentText(body)
                 .setStyle(new Notification.BigTextStyle().bigText(body))
                 .setCategory(Notification.CATEGORY_MESSAGE)
+                .setNumber(RoomState.unread(context,room))
                 .setVisibility(Notification.VISIBILITY_PRIVATE)
                 .setAutoCancel(true)
                 .setContentIntent(pi)
                 .build();
-            nm.notify(tag, 1, n);
+            nm.notify(room.matches("[A-Z0-9]{6}")?"room:"+room:tag, 1, n);
         } catch (Exception error) {
             android.util.Log.w("HuskyNotifications", "Could not post message notification", error);
         }
