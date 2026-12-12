@@ -102,15 +102,15 @@ public final class MainActivity extends Activity {
     private static final int[] AVATAR_COLORS = {
         0xff008069, 0xff128c7e, 0xff215bb4, 0xff6b5dde, 0xffc2410c, 0xff0f766e, 0xff7c3aed
     };
-    private static final String[] REACTIONS = {"ðŸ‘", "â¤ï¸", "ðŸ˜‚", "ðŸ˜®", "ðŸ˜¢", "ðŸŽ‰"};
+    private static final String[] REACTIONS = {"👍", "❤️", "😂", "😮", "😢", "🎉"};
 
     private static final String[][] EMOJI_CATS = {
-        {"Smileys", "ðŸ˜€ðŸ˜ƒðŸ˜„ðŸ˜ðŸ˜†ðŸ˜…ðŸ˜‚ðŸ¤£ðŸ¥¹ðŸ˜ŠðŸ˜‡ðŸ™‚ðŸ˜‰ðŸ˜ðŸ¥°ðŸ˜˜ðŸ˜‹ðŸ˜›ðŸ˜œðŸ¤ªðŸ˜ŽðŸ¥³ðŸ¤©ðŸ˜ðŸ˜’ðŸ˜”ðŸ˜¢ðŸ˜­ðŸ˜¤ðŸ˜¡ðŸ˜±ðŸ¤”ðŸ«¡ðŸ¤—ðŸ¤­ðŸ˜´ðŸ˜·ðŸ¤’ðŸ¤¯ðŸ¤ "},
-        {"People", "ðŸ‘‹ðŸ¤šðŸ–ï¸âœ‹ðŸ‘ŒðŸ¤ŒðŸ¤âœŒï¸ðŸ¤žðŸ«°ðŸ¤ŸðŸ¤˜ðŸ¤™ðŸ‘ˆðŸ‘‰ðŸ‘†ðŸ‘‡ðŸ‘ðŸ‘ŽâœŠðŸ‘ŠðŸ‘ðŸ™ŒðŸ«¶ðŸ™âœï¸ðŸ’ªðŸ‘€ðŸ§ ðŸ‘¦ðŸ‘§ðŸ§‘ðŸ‘¨ðŸ‘©"},
-        {"Animals", "ðŸ¶ðŸ±ðŸ­ðŸ¹ðŸ°ðŸ¦ŠðŸ»ðŸ¼ðŸ¨ðŸ¯ðŸ¦ðŸ®ðŸ·ðŸ¸ðŸµðŸ™ˆðŸ™‰ðŸ™ŠðŸ”ðŸ§ðŸ¦ðŸ¦†ðŸ¦‰ðŸºðŸ´ðŸ¦„ðŸðŸ¦‹ðŸ¢ðŸðŸ™ðŸ¬ðŸ³ðŸ¦ˆðŸŠ"},
-        {"Food", "ðŸðŸŽðŸŠðŸ‹ðŸŒðŸ‰ðŸ‡ðŸ“ðŸ’ðŸ‘ðŸ¥­ðŸðŸ¥ðŸ…ðŸ¥‘ðŸ¥¦ðŸŒ¶ï¸ðŸŒ½ðŸ¥•ðŸ¥ðŸžðŸ§€ðŸ¥šðŸ”ðŸŸðŸ•ðŸŒ®ðŸŒ¯ðŸœðŸ£ðŸ°ðŸŽ‚ðŸ©ðŸªâ˜•ðŸºðŸ¥‚"},
-        {"Travel", "ðŸš—ðŸš•ðŸšŒðŸŽï¸ðŸš“ðŸš‘ðŸš’ðŸš²ðŸ›µðŸï¸âœˆï¸ðŸš€ðŸ›¸â›µðŸš¢ðŸ ðŸ¡ðŸ¢ðŸ¥ðŸ«ðŸ°ðŸ—½ðŸ—¼ðŸŒðŸŒ™â­â˜€ï¸ðŸŒˆâš¡ðŸ”¥ðŸ’§ðŸŒŠ"},
-        {"Symbols", "â¤ï¸ðŸ§¡ðŸ’›ðŸ’šðŸ’™ðŸ’œðŸ–¤ðŸ¤ðŸ’”â¤ï¸â€ðŸ”¥ðŸ’•ðŸ’žðŸ’“ðŸ’—ðŸ’–ðŸ’˜ðŸ’ðŸ’¯ðŸ’¢ðŸ’¥ðŸ’«âœ…âŒâš ï¸â“â—ðŸŽµðŸŽ¶ðŸ””ðŸ”’ðŸ”‘ðŸŽ‰ðŸŽŠðŸ†"}
+        {"Smileys", "😀😃😄😁😆😅😂🤣🥹😊😇🙂😉😍🥰😘😋😛😜🤪😎🥳🤩😏😒😔😢😭😤😡😱🤔🫡🤗🤭😴😷🤒🤯🤠"},
+        {"People", "👋🤚🖐️✋👌🤌🤏✌️🤞🫰🤟🤘🤙👈👉👆👇👍👎✊👊👏🙌🫶🙏✍️💪👀🧠👦👧🧑👨👩"},
+        {"Animals", "🐶🐱🐭🐹🐰🦊🐻🐼🐨🐯🦁🐮🐷🐸🐵🙈🙉🙊🐔🐧🐦🦆🦉🐺🐴🦄🐝🦋🐢🐍🐙🐬🐳🦈🐊"},
+        {"Food", "🍏🍎🍊🍋🍌🍉🍇🍓🍒🍑🥭🍍🥝🍅🥑🥦🌶️🌽🥕🥐🍞🧀🥚🍔🍟🍕🌮🌯🍜🍣🍰🎂🍩🍪☕🍺🥂"},
+        {"Travel", "🚗🚕🚌🏎️🚓🚑🚒🚲🛵🏍️✈️🚀🛸⛵🚢🏠🏡🏢🏥🏫🏰🗽🗼🌍🌙⭐☀️🌈⚡🔥💧🌊"},
+        {"Symbols", "❤️🧡💛💚💙💜🖤🤍💔❤️‍🔥💕💞💓💗💖💘💝💯💢💥💫✅❌⚠️❓❗🎵🎶🔔🔒🔑🎉🎊🏆"}
     };
 
     private final ExecutorService requests = Executors.newCachedThreadPool();
@@ -140,7 +140,7 @@ public final class MainActivity extends Activity {
     private int activeEmojiCat = 0;
     private String cachedGiphyKey = "";
 
-    private static final String[] ACCOUNT_AVATARS = {"ðŸº", "ðŸ¼", "ðŸ¦Š", "ðŸ¯", "ðŸ¸", "ðŸ¨", "ðŸ™", "ðŸš€", "ðŸŒŸ", "ðŸŽ§", "ðŸ‘¾", "ðŸ§"};
+    private static final String[] ACCOUNT_AVATARS = {"🐺", "🐼", "🦊", "🐯", "🐸", "🐨", "🐙", "🚀", "🌟", "🎧", "👾", "🐧"};
 
     private boolean isDarkMode() {
         String mode = getPreferences(MODE_PRIVATE).getString("theme_mode", "dark");
@@ -400,7 +400,7 @@ public final class MainActivity extends Activity {
         card.setBackground(shape(cCard(), 16));
         card.setPadding(dp(16), dp(16), dp(16), dp(16));
 
-        EditText name = field(signup ? "Username (3â€“24 chars)" : "Username or email", InputType.TYPE_CLASS_TEXT, signup ? 24 : 254);
+        EditText name = field(signup ? "Username (3–24 chars)" : "Username or email", InputType.TYPE_CLASS_TEXT, signup ? 24 : 254);
         card.addView(name);
         EditText email = field("Email address", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS, 254);
         if (signup) card.addView(email);
@@ -422,7 +422,7 @@ public final class MainActivity extends Activity {
             }
             String handle = value(name);
             if (signup && (!handle.matches("[A-Za-z0-9_]{3,24}") || value(email).isEmpty())) {
-                status.setText("Enter an email and a username with 3â€“24 letters, numbers, or underscores.");
+                status.setText("Enter an email and a username with 3–24 letters, numbers, or underscores.");
                 return;
             }
             String secret = password.getText().toString();
@@ -476,7 +476,7 @@ public final class MainActivity extends Activity {
     }
 
     private void showPolicyAcceptance(boolean guestMode) {
-        simpleScreen("Review Huskyâ€™s rules", "Read and accept before joining chats");
+        simpleScreen("Review Husky’s rules", "Read and accept before joining chats");
         LinearLayout card = column();
         card.setBackground(shape(cCard(), 16));
         card.setPadding(dp(16), dp(16), dp(16), dp(16));
@@ -573,7 +573,7 @@ public final class MainActivity extends Activity {
         topBar.addView(headerRow);
 
         // Inline WhatsApp-style Search Box
-        EditText searchInput = field("ðŸ”  Search rooms or codeâ€¦", InputType.TYPE_CLASS_TEXT, 48);
+        EditText searchInput = field("🔍  Search rooms or code…", InputType.TYPE_CLASS_TEXT, 48);
         searchInput.setBackground(shape(cCard(), 22));
         searchInput.setText(roomFilter);
         topBar.addView(searchInput);
@@ -588,9 +588,9 @@ public final class MainActivity extends Activity {
             LinearLayout shareHint = row();
             shareHint.setBackgroundColor(WA_TEAL_LIGHT);
             shareHint.setPadding(dp(14), dp(8), dp(10), dp(8));
-            TextView hintText = label("Shared text ready â€” tap a room to send it", 13, WA_TEAL, true);
+            TextView hintText = label("Shared text ready — tap a room to send it", 13, WA_TEAL, true);
             shareHint.addView(hintText, new LinearLayout.LayoutParams(0, -2, 1));
-            TextView clearShare = label("âœ•", 15, cMuted(), true);
+            TextView clearShare = label("✕", 15, cMuted(), true);
             clearShare.setPadding(dp(8), dp(2), dp(8), dp(2));
             clearShare.setOnClickListener(v -> { pendingSharedText = ""; shareHint.setVisibility(View.GONE); });
             shareHint.addView(clearShare);
@@ -647,7 +647,7 @@ public final class MainActivity extends Activity {
         page.addView(bottomNav);
 
         TextView fab = new TextView(this);
-        fab.setText("ï¼‹");
+        fab.setText("＋");
         fab.setTextSize(26);
         fab.setTextColor(WA_TEAL_DARK);
         fab.setTypeface(Typeface.DEFAULT_BOLD);
@@ -740,13 +740,13 @@ public final class MainActivity extends Activity {
             item.addView(avatar, avLp);
 
             LinearLayout mid = column();
-            String titleLine = name + (locked ? "  ðŸ”’" : "");
+            String titleLine = name + (locked ? "  🔒" : "");
             TextView nameView = label(titleLine, 16, cInk(), true);
             nameView.setSingleLine();
             nameView.setEllipsize(TextUtils.TruncateAt.END);
             mid.addView(nameView);
 
-            String meta = (isYourRoom ? "Your room Â· " : "By " + creator + " Â· ")
+            String meta = (isYourRoom ? "Your room · " : "By " + creator + " · ")
                 + onlineCount + "/" + membersCount + " online";
             TextView metaView = label(meta, 13, cMuted());
             metaView.setSingleLine();
@@ -831,7 +831,7 @@ public final class MainActivity extends Activity {
             creatorField.setEnabled(false);
         }
         EditText password = field("Member password (optional, min 8 chars)", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD, 64);
-        EditText expiry = field("Expires in minutes (1â€“43200)", InputType.TYPE_CLASS_NUMBER, 5);
+        EditText expiry = field("Expires in minutes (1–43200)", InputType.TYPE_CLASS_NUMBER, 5);
         expiry.setText("1440");
         EditText desc = field("Description (optional)", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES, 180);
 
@@ -853,7 +853,7 @@ public final class MainActivity extends Activity {
             try { mins = Integer.parseInt(value(expiry)); } catch (NumberFormatException e) { mins = 0; }
             String pass = password.getText().toString();
             if (mins < 1 || mins > 43200 || (!pass.isEmpty() && pass.length() < 8)) {
-                toast("Expiry must be 1â€“43200 min, and password (if set) at least 8 characters.");
+                toast("Expiry must be 1–43200 min, and password (if set) at least 8 characters.");
                 return;
             }
             JSONObject body = json(
@@ -952,7 +952,7 @@ public final class MainActivity extends Activity {
         LinearLayout page = column();
         page.setBackgroundColor(cBg());
 
-        // WhatsApp Chat Top Bar (no back/leave arrow â€” use system Back or Leave in â‹®)
+        // WhatsApp Chat Top Bar (no back/leave arrow — use system Back or Leave in ⋮)
         LinearLayout topBar = row();
         topBar.setBackgroundColor(cBar());
 
@@ -972,7 +972,7 @@ public final class MainActivity extends Activity {
         TextView titleView = label(roomName, 17, WHITE, true);
         titleView.setSingleLine();
         titleView.setEllipsize(TextUtils.TruncateAt.END);
-        roomSubtitle = label("Room " + roomId + " Â· " + myDisplayName, 12, cMuted());
+        roomSubtitle = label("Room " + roomId + " · " + myDisplayName, 12, cMuted());
         roomSubtitle.setSingleLine();
         roomSubtitle.setEllipsize(TextUtils.TruncateAt.END);
         titleCol.addView(titleView);
@@ -980,7 +980,7 @@ public final class MainActivity extends Activity {
         titleCol.setOnClickListener(v -> showRoomInfoDialog());
         topBar.addView(titleCol, new LinearLayout.LayoutParams(0, -2, 1));
 
-        topUsernameBtn = label(myDisplayName + " â†»", 12, WA_FAB, true);
+        topUsernameBtn = label(myDisplayName + " ↻", 12, WA_FAB, true);
         topUsernameBtn.setBackground(shape(cCard(), 12));
         topUsernameBtn.setPadding(dp(9), dp(5), dp(9), dp(5));
         topUsernameBtn.setSingleLine();
@@ -991,7 +991,7 @@ public final class MainActivity extends Activity {
         unLp.rightMargin = dp(4);
         topBar.addView(topUsernameBtn, unLp);
 
-        settingsActionBtn = iconAction("âš™", "Room settings", this::showRoomSettingsDialog);
+        settingsActionBtn = iconAction("⚙", "Room settings", this::showRoomSettingsDialog);
         settingsActionBtn.setVisibility("admin".equals(myRole) ? View.VISIBLE : View.GONE);
         topBar.addView(settingsActionBtn);
         topBar.addView(overflowAction(anchor -> {
@@ -1051,7 +1051,7 @@ public final class MainActivity extends Activity {
         replyBannerText.setSingleLine();
         replyBannerText.setEllipsize(TextUtils.TruncateAt.END);
         replyBanner.addView(replyBannerText, new LinearLayout.LayoutParams(0, -2, 1));
-        TextView cancelReply = label("âœ•", 16, cMuted(), true);
+        TextView cancelReply = label("✕", 16, cMuted(), true);
         cancelReply.setPadding(dp(10), dp(4), dp(10), dp(4));
         cancelReply.setOnClickListener(v -> clearReply());
         replyBanner.addView(cancelReply);
@@ -1067,7 +1067,7 @@ public final class MainActivity extends Activity {
         pill.setPadding(dp(8), dp(2), dp(8), dp(2));
 
         TextView emojiBtn = new TextView(this);
-        emojiBtn.setText("â˜º");
+        emojiBtn.setText("☺");
         emojiBtn.setTextSize(21);
         emojiBtn.setTextColor(cMuted());
         emojiBtn.setPadding(dp(6), dp(6), dp(4), dp(6));
@@ -1097,7 +1097,7 @@ public final class MainActivity extends Activity {
         composerBar.addView(pill, new LinearLayout.LayoutParams(0, -2, 1));
 
         sendButton = new Button(this);
-        sendButton.setText("âž¤");
+        sendButton.setText("➤");
         sendButton.setTextSize(18);
         sendButton.setTextColor(WA_TEAL_DARK);
         sendButton.setBackground(shape(WA_FAB, 24));
@@ -1152,7 +1152,7 @@ public final class MainActivity extends Activity {
         tabs.addView(tabSticker);
         tabs.addView(new View(this), new LinearLayout.LayoutParams(0, dp(1), 1));
 
-        TextView closeBtn = label("âœ•", 16, cMuted(), true);
+        TextView closeBtn = label("✕", 16, cMuted(), true);
         closeBtn.setPadding(dp(12), dp(4), dp(12), dp(4));
         closeBtn.setOnClickListener(v -> drawer.setVisibility(View.GONE));
         tabs.addView(closeBtn);
@@ -1161,7 +1161,7 @@ public final class MainActivity extends Activity {
         mediaSearchRow = row();
         mediaSearchRow.setPadding(dp(10), dp(4), dp(10), dp(4));
         mediaSearchRow.setVisibility(View.GONE);
-        mediaSearchInput = field("Search GIPHYâ€¦", InputType.TYPE_CLASS_TEXT, 50);
+        mediaSearchInput = field("Search GIPHY…", InputType.TYPE_CLASS_TEXT, 50);
         LinearLayout.LayoutParams sLp = new LinearLayout.LayoutParams(0, -2, 1);
         sLp.rightMargin = dp(8);
         mediaSearchRow.addView(mediaSearchInput, sLp);
@@ -1196,7 +1196,7 @@ public final class MainActivity extends Activity {
             renderEmojiGrid();
         } else {
             mediaSearchRow.setVisibility(View.VISIBLE);
-            mediaSearchInput.setHint("sticker".equals(mode) ? "Search stickersâ€¦" : "Search GIFsâ€¦");
+            mediaSearchInput.setHint("sticker".equals(mode) ? "Search stickers…" : "Search GIFs…");
             loadGiphyMedia(mode, value(mediaSearchInput));
         }
     }
@@ -1251,7 +1251,7 @@ public final class MainActivity extends Activity {
 
     private void loadGiphyMedia(String mode, String query) {
         pickerBody.removeAllViews();
-        pickerBody.addView(label("Loading " + ("sticker".equals(mode) ? "stickersâ€¦" : "GIFsâ€¦"), 14, cMuted()));
+        pickerBody.addView(label("Loading " + ("sticker".equals(mode) ? "stickers…" : "GIFs…"), 14, cMuted()));
         requests.execute(() -> {
             HttpsURLConnection conn = null;
             try {
@@ -1384,7 +1384,7 @@ public final class MainActivity extends Activity {
             settingsActionBtn.setVisibility("admin".equals(myRole) ? View.VISIBLE : View.GONE);
         }
         if (topUsernameBtn != null) {
-            topUsernameBtn.setText(myDisplayName + " â†»");
+            topUsernameBtn.setText(myDisplayName + " ↻");
         }
 
         JSONArray membersArr = data.optJSONArray("members");
@@ -1406,8 +1406,8 @@ public final class MainActivity extends Activity {
 
         long expiresAt = room.optLong("expiresAt");
         String exp = expiresAt > 0 ? formatExpiryShort(expiresAt) : "";
-        roomSubtitle.setText(onlineCount + "/" + totalMembers + " online Â· " + myDisplayName
-            + ("admin".equals(myRole) ? " (ADMIN)" : "") + (exp.isEmpty() ? "" : " Â· " + exp));
+        roomSubtitle.setText(onlineCount + "/" + totalMembers + " online · " + myDisplayName
+            + ("admin".equals(myRole) ? " (ADMIN)" : "") + (exp.isEmpty() ? "" : " · " + exp));
 
         JSONArray entries = data.optJSONArray("messages");
         String snapshot = entries == null ? "[]" : entries.toString();
@@ -1478,7 +1478,7 @@ public final class MainActivity extends Activity {
 
                 if (!mine) {
                     String senderLabel = message.optString("displayName", "Member")
-                        + ("admin".equals(message.optString("role")) ? " Â· ADMIN" : "");
+                        + ("admin".equals(message.optString("role")) ? " · ADMIN" : "");
                     int nameColor = AVATAR_COLORS[Math.abs(message.optString("displayName").hashCode()) % AVATAR_COLORS.length];
                     bubble.addView(label(senderLabel, 12, nameColor, true));
                 }
@@ -1537,7 +1537,7 @@ public final class MainActivity extends Activity {
 
                 if (message.optLong("createdAt") > 0) {
                     String stamp = DateFormat.getTimeInstance(DateFormat.SHORT).format(new Date(message.optLong("createdAt")))
-                        + (message.optLong("editedAt") > 0 ? " Â· edited" : "");
+                        + (message.optLong("editedAt") > 0 ? " · edited" : "");
                     TextView time = label(stamp, 10, cMuted());
                     time.setGravity(Gravity.END);
                     bubble.addView(time);
@@ -1735,7 +1735,7 @@ public final class MainActivity extends Activity {
         runSilent(() -> api.request("PATCH", "rooms/" + roomId + "/username", json("displayName", candidate), roomAdminKey),
             res -> {
                 myDisplayName = res.optString("displayName", candidate);
-                if (topUsernameBtn != null) topUsernameBtn.setText(myDisplayName + " â†»");
+                if (topUsernameBtn != null) topUsernameBtn.setText(myDisplayName + " ↻");
                 toast("Username: " + myDisplayName);
                 rendered = "";
                 refreshChat();
@@ -1743,7 +1743,7 @@ public final class MainActivity extends Activity {
     }
 
     private void showRenameDialog() {
-        EditText input = field("New username (2â€“24 chars)", InputType.TYPE_CLASS_TEXT, 24);
+        EditText input = field("New username (2–24 chars)", InputType.TYPE_CLASS_TEXT, 24);
         input.setText(myDisplayName);
         LinearLayout box = column();
         box.setPadding(dp(16), dp(8), dp(16), dp(4));
@@ -1767,7 +1767,7 @@ public final class MainActivity extends Activity {
     }
 
     private void showMembersDialog() {
-        if (currentThread == null) { toast("Loading membersâ€¦"); return; }
+        if (currentThread == null) { toast("Loading members…"); return; }
         JSONArray membersArr = currentThread.optJSONArray("members");
         if (membersArr == null || membersArr.length() == 0) { toast("No members loaded."); return; }
         boolean isAdmin = "admin".equals(myRole);
@@ -1796,10 +1796,10 @@ public final class MainActivity extends Activity {
 
             LinearLayout rowView = row();
             rowView.setPadding(dp(4), dp(8), dp(4), dp(8));
-            String line = mName + ("admin".equals(role) ? " Â· ADMIN" : "") + (muted ? " Â· MUTED" : "");
+            String line = mName + ("admin".equals(role) ? " · ADMIN" : "") + (muted ? " · MUTED" : "");
             LinearLayout info = column();
             info.addView(label(line, 15, cInk(), true));
-            info.addView(label(online ? "â— online" : "away", 12, online ? WA_TEAL : cMuted()));
+            info.addView(label(online ? "● online" : "away", 12, online ? WA_TEAL : cMuted()));
             rowView.addView(info, new LinearLayout.LayoutParams(0, -2, 1));
 
             if (isAdmin && !mName.equals(myDisplayName)) {
@@ -1890,7 +1890,7 @@ public final class MainActivity extends Activity {
         if (room != null) desc.setText(room.optString("description", ""));
         EditText rules = field("Room rules", InputType.TYPE_CLASS_TEXT, 500);
         if (room != null) rules.setText(room.optString("rules", ""));
-        EditText expiry = field("Lifetime in minutes (1â€“43200)", InputType.TYPE_CLASS_NUMBER, 5);
+        EditText expiry = field("Lifetime in minutes (1–43200)", InputType.TYPE_CLASS_NUMBER, 5);
         long minsLeft = room != null ? Math.max(1, (room.optLong("expiresAt") - System.currentTimeMillis()) / 60000) : 60;
         expiry.setText(String.valueOf(minsLeft));
         EditText newPass = field("New room password (min 8 chars, blank = keep/skip)", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD, 64);
@@ -1909,7 +1909,7 @@ public final class MainActivity extends Activity {
                 int max = Math.min(8, activity.length());
                 for (int i = activity.length() - 1; i >= activity.length() - max; i--) {
                     JSONObject item = activity.optJSONObject(i);
-                    if (item != null) form.addView(label("â€¢ " + item.optString("text"), 12, cMuted()));
+                    if (item != null) form.addView(label("• " + item.optString("text"), 12, cMuted()));
                 }
             }
         }
@@ -1924,7 +1924,7 @@ public final class MainActivity extends Activity {
             .setPositiveButton("Save", (d, w) -> {
                 int mins;
                 try { mins = Integer.parseInt(value(expiry)); } catch (NumberFormatException e) { mins = 0; }
-                if (mins < 1 || mins > 43200) { toast("Expiry must be 1â€“43200 minutes."); return; }
+                if (mins < 1 || mins > 43200) { toast("Expiry must be 1–43200 minutes."); return; }
                 JSONObject settingsBody = json("name", value(name), "description", value(desc), "rules", value(rules), "expiresMinutes", mins);
                 String pass = newPass.getText().toString();
                 if (!pass.isEmpty() && pass.length() < 8) { toast("Password must be at least 8 characters."); return; }
@@ -2008,7 +2008,7 @@ public final class MainActivity extends Activity {
     }
 
     private void showSettings() {
-        simpleScreen("Settings", signedInAccount ? "@" + username + " Â· Permanent username" : "Guest mode");
+        simpleScreen("Settings", signedInAccount ? "@" + username + " · Permanent username" : "Guest mode");
         showingAccountForm = true;
 
         // Profile summary header (WhatsApp-style)
@@ -2030,7 +2030,7 @@ public final class MainActivity extends Activity {
         profileRow.addView(avatar, avLp);
         LinearLayout pInfo = column();
         pInfo.addView(label(signedInAccount ? "@" + username : "Guest", 18, cInk(), true));
-        pInfo.addView(label("Tap logo to change Â· " + (signedInAccount ? "Signed in" : "Guest mode"), 13, cMuted()));
+        pInfo.addView(label("Tap logo to change · " + (signedInAccount ? "Signed in" : "Guest mode"), 13, cMuted()));
         profileRow.addView(pInfo, new LinearLayout.LayoutParams(0, -2, 1));
         root.addView(profileRow);
 
@@ -2038,36 +2038,36 @@ public final class MainActivity extends Activity {
         divTop.setBackgroundColor(cDivider());
         root.addView(divTop, new LinearLayout.LayoutParams(-1, dp(1)));
 
-        root.addView(settingsRow("ðŸ‘¤", "Account",
-            signedInAccount ? "Signed in as @" + username + " Â· Tap to manage" : "Sign in or create an account",
+        root.addView(settingsRow("👤", "Account",
+            signedInAccount ? "Signed in as @" + username + " · Tap to manage" : "Sign in or create an account",
             this::showAccountQuickDialog));
 
         String lockSub = isAppLockEnabled()
             ? (isBiometricEnabled() ? "4-digit PIN + Fingerprint enabled" : "4-digit PIN enabled (phone only)")
             : "Set a 4-digit PIN or Fingerprint lock";
-        root.addView(settingsRow("ðŸ”’", "App Lock & Privacy", lockSub, this::showAppLockAndPrivacyDialog));
+        root.addView(settingsRow("🔒", "App Lock & Privacy", lockSub, this::showAppLockAndPrivacyDialog));
 
         String themeMode = getPreferences(MODE_PRIVATE).getString("theme_mode", "dark");
         String themeLabel = "light".equals(themeMode) ? "Light" : ("system".equals(themeMode) ? "Follow system" : "Dark");
-        root.addView(settingsRow("ðŸŽ¨", "Theme",
+        root.addView(settingsRow("🎨", "Theme",
             "Current: " + themeLabel + " (Dark, Light, System)",
             this::showThemeDialog));
 
         boolean notifOn = getPreferences(MODE_PRIVATE).getBoolean("notif_enabled", true);
-        root.addView(settingsRow("ðŸ””", "Notifications",
-            (notifOn ? "Message alerts on" : "Message alerts muted") + " Â· Tap to change sound",
+        root.addView(settingsRow("🔔", "Notifications",
+            (notifOn ? "Message alerts on" : "Message alerts muted") + " · Tap to change sound",
             this::showNotificationsDialog));
 
-        root.addView(settingsRow("ðŸ”„", "Updates",
-            "Current v" + BuildConfig.VERSION_NAME + " Â· Check GitHub releases",
+        root.addView(settingsRow("🔄", "Updates",
+            "Current v" + BuildConfig.VERSION_NAME + " · Check GitHub releases",
             () -> checkForUpdates(false)));
 
-        root.addView(settingsRow("ðŸŒ", "Open in browser",
+        root.addView(settingsRow("🌐", "Open in browser",
             "Launch Husky web chat in your browser",
             () -> openInBrowser(api.host() + "/")));
 
-        root.addView(settingsRow("â„¹ï¸", "About Husky",
-            "Version " + BuildConfig.VERSION_NAME + " Â· Temporary private chats",
+        root.addView(settingsRow("ℹ️", "About Husky",
+            "Version " + BuildConfig.VERSION_NAME + " · Temporary private chats",
             () -> new AlertDialog.Builder(this).setTitle("Husky")
                 .setMessage("Version " + BuildConfig.VERSION_NAME + "\nTemporary, private group chats.")
                 .setPositiveButton("Close", null).show()));
@@ -2290,7 +2290,7 @@ public final class MainActivity extends Activity {
         LinearLayout card = column();
         card.setBackground(shape(cCard(), 16));
         card.setPadding(dp(18), dp(18), dp(18), dp(18));
-        card.addView(label("ðŸ”’  App Lock", 18, WHITE, true));
+        card.addView(label("🔒  App Lock", 18, WHITE, true));
         card.addView(label("PIN is stored only on this phone.", 13, cMuted()));
         EditText[] pinBoxes = createPinBoxes(card);
 
@@ -2535,7 +2535,7 @@ public final class MainActivity extends Activity {
     private void checkForUpdates(boolean silent) {
         if (silent && checkedUpdates) return;
         checkedUpdates = true;
-        if (!silent) toast("Checking GitHub releasesâ€¦");
+        if (!silent) toast("Checking GitHub releases…");
         requests.execute(() -> {
             HttpsURLConnection conn = null;
             try {
@@ -2616,7 +2616,7 @@ public final class MainActivity extends Activity {
             return;
         }
         AlertDialog progress = new AlertDialog.Builder(this)
-            .setTitle("Downloading updateâ€¦")
+            .setTitle("Downloading update…")
             .setMessage("Please wait while Husky downloads the latest version.")
             .setCancelable(false)
             .create();
@@ -2746,7 +2746,7 @@ public final class MainActivity extends Activity {
 
     private TextView overflowAction(Consumer<View> onClick) {
         TextView btn = new TextView(this);
-        btn.setText("â‹®");
+        btn.setText("⋮");
         btn.setTextSize(20);
         btn.setTypeface(Typeface.DEFAULT_BOLD);
         btn.setTextColor(WHITE);
@@ -2877,7 +2877,7 @@ public final class MainActivity extends Activity {
 
     private String errorMessage(Exception error) {
         if (error instanceof HuskyApi.ApiException || error.getClass() == java.io.IOException.class) return error.getMessage();
-        return "Couldnâ€™t reach Husky. Check your connection and try again.";
+        return "Couldn’t reach Husky. Check your connection and try again.";
     }
 
     private void showError(Exception error) {
@@ -2909,7 +2909,7 @@ public final class MainActivity extends Activity {
         busy = true;
         if (showWorking && status != null) {
             status.setVisibility(View.VISIBLE);
-            status.setText("Workingâ€¦");
+            status.setText("Working…");
         }
         requests.execute(() -> {
             try {
