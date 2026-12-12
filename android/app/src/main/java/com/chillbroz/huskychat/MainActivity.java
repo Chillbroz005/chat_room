@@ -1140,17 +1140,20 @@ public final class MainActivity extends Activity {
         titleCol.setOnClickListener(v -> showRoomInfoDialog());
         chatHeader.addView(titleCol, new LinearLayout.LayoutParams(0, -2, 1));
 
-        topUsernameBtn = label(myDisplayName + " ↻", 14, cAccent(), true);
+        topUsernameBtn = label(myDisplayName + " ↻", 13, cAccent(), true);
         topUsernameBtn.setBackground(shape(cCard(), 12));
         topUsernameBtn.setPadding(dp(9), dp(5), dp(9), dp(5));
-        topUsernameBtn.setSingleLine(false);
-        topUsernameBtn.setMinHeight(dp(48));
+        topUsernameBtn.setSingleLine(true);
+        topUsernameBtn.setMaxWidth(dp(135));
+        topUsernameBtn.setEllipsize(TextUtils.TruncateAt.END);
         topUsernameBtn.setGravity(Gravity.CENTER_VERTICAL);
         topUsernameBtn.setContentDescription("Change your username");
         topUsernameBtn.setOnClickListener(v -> regenerateUsername());
-        LinearLayout.LayoutParams unLp = new LinearLayout.LayoutParams(-1, -2);
-        unLp.topMargin = dp(8);
-        topBar.addView(topUsernameBtn, unLp);
+        LinearLayout.LayoutParams unLp = new LinearLayout.LayoutParams(-2, -2);
+        unLp.gravity = Gravity.CENTER_VERTICAL;
+        unLp.leftMargin = dp(6);
+        unLp.rightMargin = dp(4);
+        chatHeader.addView(topUsernameBtn, unLp);
 
         settingsActionBtn = iconAction("⚙", "Room settings", this::showRoomSettingsDialog);
         settingsActionBtn.setVisibility("admin".equals(myRole) ? View.VISIBLE : View.GONE);
