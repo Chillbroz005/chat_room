@@ -192,8 +192,6 @@ public final class MainActivity extends Activity {
     private long messageMutationVersion;
     private JSONObject currentThread;
     private JSONArray cachedRooms = new JSONArray();
-    private final Map<String,Long> readSubmitted = new HashMap<>();
-    private final Set<String> readInFlight = new HashSet<>();
     private String roomFilter = "";
     private int activeRoomTab = 0; // 0 = All Rooms, 1 = My Rooms, 2 = Archived
     private long lastArchiveTapMs = 0;
@@ -782,8 +780,6 @@ public final class MainActivity extends Activity {
             for(int i=0;i<cachedRooms.length();i++){
                 JSONObject row=cachedRooms.optJSONObject(i);if(row==null)continue;
                 RoomState.reconcile(this,row);
-                if(row.optBoolean("isJoined")&&RoomState.readPosition(this,row.optString("id"))>row.optLong("lastReadId"))
-                    markRoomRead(row.optString("id"),RoomState.readPosition(this,row.optString("id")));
             }
             HuskyPush.sync(this,api);
             status.setVisibility(View.GONE);
@@ -886,13 +882,6 @@ public final class MainActivity extends Activity {
             TextView expiryView=label("Expires in "+formatExpiryShort(expiresAt),12,expiring?cDanger():cHomeMuted());
             expiryView.setContentDescription("Room expires in "+formatExpiryShort(expiresAt));
             right.addView(expiryView);
-            int unread=RoomState.unread(this,code);
-            if(unread>0){
-                TextView badge=label(unread>99?"99+":String.valueOf(unread),12,0xff052e1a,true);
-                badge.setContentDescription(unread+" unread messages");badge.setGravity(Gravity.CENTER);
-                badge.setMinWidth(dp(26));badge.setMinHeight(dp(26));badge.setPadding(dp(6),dp(2),dp(6),dp(2));
-                badge.setBackground(shape(WA_FAB,14));right.addView(badge);
-            }
             TextView codePill = label(code, 11, cAccent(), true);
             codePill.setBackgroundColor(Color.TRANSPARENT);
             codePill.setPadding(0, dp(5), 0, 0);
@@ -958,26 +947,16 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private void markRoomRead(String code,long latest) {
-        RoomState.read(this,code,latest);
-        if(api==null||latest<=readSubmitted.getOrDefault(code,-1L)||!readInFlight.add(code))return;
-        requests.execute(()->{
-            try{api.request("POST","rooms/"+code+"/read",json("lastMessageId",latest));main.post(()->{readSubmitted.put(code,latest);readInFlight.remove(code);long next=RoomState.readPosition(this,code);if(next>latest)markRoomRead(code,next);});}
-            catch(Exception error){main.post(()->readInFlight.remove(code));}
-        });
-    }
-
     private void showRoomActions(JSONObject room) {
         String code=room.optString("id");
         boolean pinned=RoomState.pinned(this,code),muted=RoomState.muted(this,code),archived=archivedRooms().contains(code);
-        String[] choices={pinned?"Unpin room":"Pin room",muted?"Unmute notifications":"Mute notifications",RoomState.mentions(this,code)?"Turn off mention alerts while muted":"Notify for mentions while muted","Mark as read",archived?"Unarchive room":"Archive room"};
+        String[] choices={pinned?"Unpin room":"Pin room",muted?"Unmute notifications":"Mute notifications",RoomState.mentions(this,code)?"Turn off mention alerts while muted":"Notify for mentions while muted",archived?"Unarchive room":"Archive room"};
         new AlertDialog.Builder(this).setTitle(room.optString("name","Room")).setItems(choices,(dialog,which)->{
             switch(which){
                 case 0 -> {RoomState.pin(this,code,!pinned);renderRoomsList();}
                 case 1 -> {if(muted){RoomState.mute(this,code,0);renderRoomsList();}else showMuteRoom(code);}
                 case 2 -> {RoomState.mentions(this,code,!RoomState.mentions(this,code));renderRoomsList();}
-                case 3 -> {markRoomRead(code,Math.max(room.optLong("lastMessageId"),RoomState.latest(this,code)));renderRoomsList();}
-                case 4 -> toggleArchiveRoom(code,!archived);
+                case 3 -> toggleArchiveRoom(code,!archived);
             }
         }).setNegativeButton("Cancel",null).show();
     }
@@ -1600,7 +1579,7 @@ public final class MainActivity extends Activity {
         if(visible&&roomId.equals(HuskyPush.visibleRoom)&&entries!=null){
             long latestId=0;
             for(int i=0;i<entries.length();i++){JSONObject entry=entries.optJSONObject(i);if(entry!=null&&!"event".equals(entry.optString("kind")))latestId=Math.max(latestId,entry.optLong("id"));}
-            markRoomRead(roomId,latestId);
+            RoomState.opened(this,roomId,latestId);
         }
         String snapshot = entries == null ? "[]" : entries.toString();
         if (snapshot.equals(rendered)) return;

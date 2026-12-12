@@ -1,4 +1,4 @@
-import { registerPush, sendRoomPush, queueRoomPush } from '../../lib/push.js';
+import { registerPush, sendRoomPush, queueRoomPush, pushAnchorStatement } from '../../lib/push.js';
 const json=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{'content-type':'application/json; charset=utf-8','cache-control':'no-store','x-content-type-options':'nosniff','x-frame-options':'DENY','referrer-policy':'no-referrer','permissions-policy':'camera=(), microphone=(), geolocation=()'}});
 const fail=(message,status=400)=>json({error:message},status);
 const now=()=>Date.now();
@@ -177,7 +177,7 @@ async function handleRequest({request,env,context}){
  const db=env.DB.withSession('first-primary'),method=request.method,path=new URL(request.url).pathname.replace(/^\/api\/?/,'').split('/').filter(Boolean).map(decodeURIComponent),master=isMaster(request,env);
  try{
   const offeredMaster=request.headers.get('X-Master-Code')||'';if(offeredMaster&&!master){const ip=await digest(request.headers.get('CF-Connecting-IP')||visitor(request)),attempts=await db.prepare('SELECT COUNT(*) n FROM master_attempts WHERE visitor_id=? AND created_at>?').bind(ip,now()-900000).first();if((attempts?.n||0)>=5)return fail('Too many master-code attempts. Try again in 15 minutes.',429);await db.prepare('INSERT INTO master_attempts(visitor_id,created_at) VALUES(?,?)').bind(ip,now()).run()}
-  await db.prepare('DELETE FROM rooms WHERE expires_at<=?').bind(now()).run();
+  await db.batch([pushAnchorStatement(db,method==='DELETE'&&path[0]==='rooms'&&path.length===2?path[1].toUpperCase():''),db.prepare('DELETE FROM rooms WHERE expires_at<=?').bind(now())]);
   if(path.length===1&&path[0]==='push'&&['POST','DELETE'].includes(method)){
    if(!await consumeRateLimit(db,'push_registration',visitor(request),30,60000))return fail('Please retry later.',429);
    return registerPush(db,env,request,visitor(request));
@@ -230,21 +230,17 @@ async function handleRequest({request,env,context}){
    const stamp=now(),account=await currentAccount(db,request),v=visitor(request);
    const rows=await db.prepare(`SELECT r.*,COUNT(m.visitor_id) member_count,SUM(CASE WHEN m.last_seen>? THEN 1 ELSE 0 END) online_count,
     (SELECT COUNT(*) FROM messages x WHERE x.room_id=r.id AND x.kind!='event') message_count,
-    self.visitor_id AS joined_visitor,rr.last_read_id AS read_id,lm.id AS last_message_id,lm.text AS last_text,lm.kind AS last_kind,lm.display_name AS last_sender,lm.created_at AS last_message_at,
-    CASE WHEN self.visitor_id IS NULL THEN 0 ELSE (SELECT COUNT(*) FROM messages x WHERE x.room_id=r.id AND x.kind!='event'
-     AND x.id>COALESCE(rr.last_read_id,0) AND x.created_at>=self.joined_at AND x.sender_id<>?
-     AND NOT EXISTS(SELECT 1 FROM browser_accounts ba WHERE ba.visitor_id=x.sender_id AND ba.account_id=?)) END AS unread_count
+    self.visitor_id AS joined_visitor,lm.id AS last_message_id,lm.text AS last_text,lm.kind AS last_kind,lm.display_name AS last_sender,lm.created_at AS last_message_at
     FROM rooms r LEFT JOIN members m ON m.room_id=r.id
     LEFT JOIN members self ON self.room_id=r.id AND self.visitor_id=? AND NOT EXISTS(SELECT 1 FROM blocked bx WHERE bx.room_id=r.id AND bx.visitor_id=self.visitor_id)
-    LEFT JOIN room_read_receipts rr ON rr.room_id=r.id AND rr.visitor_id=?
     LEFT JOIN messages lm ON lm.id=(SELECT MAX(x.id) FROM messages x WHERE x.room_id=r.id AND x.kind!='event')
     WHERE r.expires_at>? AND (r.creator_id=? OR r.creator_account_id=? OR self.visitor_id IS NOT NULL
      OR r.id IN(SELECT id FROM rooms WHERE expires_at>? ORDER BY created_at DESC LIMIT 100))
-    GROUP BY r.id ORDER BY r.created_at DESC`).bind(stamp-30000,v,account?.id||'',v,v,stamp,v,account?.id||'',stamp).all();
+    GROUP BY r.id ORDER BY COALESCE(lm.created_at,r.created_at) DESC,r.created_at DESC,r.id`).bind(stamp-30000,v,stamp,v,account?.id||'',stamp).all();
    const stats=await db.prepare("SELECT (SELECT COUNT(*) FROM rooms WHERE expires_at>?) room_count,(SELECT COUNT(*) FROM messages m JOIN rooms r ON r.id=m.room_id WHERE r.expires_at>? AND m.kind!='event') message_count,(SELECT COUNT(*) FROM members m JOIN rooms r ON r.id=m.room_id WHERE r.expires_at>?) member_count,(SELECT COUNT(*) FROM members m JOIN rooms r ON r.id=m.room_id WHERE r.expires_at>? AND m.last_seen>?) online_count").bind(stamp,stamp,stamp,stamp,stamp-30000).first();
    return json({rooms:(rows.results||[]).map(r=>({...safeRoom(r,r.member_count),
     isYourRoom:r.creator_id===v||!!account&&r.creator_account_id===account.id,isJoined:!!r.joined_visitor,
-    onlineCount:r.online_count||0,messageCount:r.message_count,unreadCount:r.unread_count||0,lastReadId:r.read_id||0,
+    onlineCount:r.online_count||0,messageCount:r.message_count,
     lastMessageId:r.joined_visitor?(r.last_message_id||0):0,lastActivityAt:r.last_message_at||r.created_at,
     lastMessage:r.joined_visitor&&r.last_message_id?{text:r.password_hash?'Message received':r.last_text,displayName:r.password_hash?'':r.last_sender,kind:r.last_kind,createdAt:r.last_message_at}:null
    })),stats:{rooms:stats?.room_count||0,messages:stats?.message_count||0,members:stats?.member_count||0,online:stats?.online_count||0}});
@@ -271,17 +267,7 @@ async function handleRequest({request,env,context}){
   }
   if(path[0]!=='rooms'||!path[1])return fail('Not found.',404);
   const id=path[1].toUpperCase(),room=await db.prepare('SELECT * FROM rooms WHERE id=? AND expires_at>?').bind(id,now()).first();if(!room)return fail('Room not found or expired.',404);
-     if(path.length===3&&path[2]==='read'&&method==='POST'){
-    const v=visitor(request),m=await member(db,request,id);
-    if(!m||await db.prepare('SELECT 1 FROM blocked WHERE room_id=? AND visitor_id=?').bind(id,v).first())return fail('Join this room first.',403);
-    const b=await request.json(),requested=Number(b.lastMessageId);
-    if(!Number.isSafeInteger(requested)||requested<0)return fail('Invalid read position.');
-    const latest=await db.prepare("SELECT MAX(id) AS id FROM messages WHERE room_id=? AND kind!='event'").bind(id).first();
-    const readId=Math.min(requested,latest?.id||0);
-    await db.prepare('INSERT INTO room_read_receipts(room_id,visitor_id,last_read_id) VALUES(?,?,?) ON CONFLICT(room_id,visitor_id) DO UPDATE SET last_read_id=MAX(last_read_id,excluded.last_read_id)').bind(id,v,readId).run();
-    return json({ok:true,lastReadId:readId});
-   }
-   if(path.length===3&&path[2]==='live'&&method==='GET'){
+     if(path.length===3&&path[2]==='live'&&method==='GET'){
     if(!env.REALTIME)return fail('Real-time service is not configured.',503);
     const m=await member(db,request,id);if(!m)return fail('Join this room first.',403);
     const stub=env.REALTIME.get(env.REALTIME.idFromName(id));
