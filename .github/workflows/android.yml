@@ -105,6 +105,7 @@ jobs:
           fi
           apk_path="android/app/build/outputs/apk/Husky-v${version_name}.apk"
           cp "$raw_apk" "$apk_path"
+          cp "$raw_apk" "android/app/build/outputs/apk/Husky.apk"
           echo "tag=$tag_name" >> "$GITHUB_OUTPUT"
           echo "apk=$apk_path" >> "$GITHUB_OUTPUT"
       - name: Publish GitHub Release
@@ -114,7 +115,9 @@ jobs:
           name: Husky Android (${{ steps.build.outputs.tag }})
           generate_release_notes: true
           make_latest: true
-          files: ${{ steps.build.outputs.apk }}
+          files: |
+            ${{ steps.build.outputs.apk }}
+            android/app/build/outputs/apk/Husky.apk
 
   play-internal:
     if: startsWith(github.ref, 'refs/tags/android-v') && vars.HUSKY_PLAY_INTERNAL_ENABLED == 'true'

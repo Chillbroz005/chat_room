@@ -34,6 +34,7 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.WindowInsets;
+import android.view.WindowManager;
 import android.view.inputmethod.InputMethodManager;
 import android.window.OnBackInvokedDispatcher;
 import android.widget.Button;
@@ -164,10 +165,10 @@ public final class MainActivity extends Activity {
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
-        // TEST-MODE: FLAG_SECURE & setRecentsScreenshotEnabled(false) temporarily disabled for device screenshot testing.
-        // Re-enable both before final release build.
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         policies = new PolicyDocuments(this);
         if (Build.VERSION.SDK_INT >= 33) {
+            setRecentsScreenshotEnabled(false);
             getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
                 OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::navigateBack);
         }
