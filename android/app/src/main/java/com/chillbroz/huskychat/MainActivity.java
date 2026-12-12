@@ -224,11 +224,13 @@ public final class MainActivity extends Activity {
             showAppLockScreen(() -> {
                 appUnlocked = true;
                 openHusky();
+                ensureNotificationPermission(false);
                 checkForUpdates(true);
             });
         } else {
             appUnlocked = true;
             openHusky();
+            ensureNotificationPermission(false);
             checkForUpdates(true);
         }
     }
@@ -2146,10 +2148,16 @@ public final class MainActivity extends Activity {
             .show();
     }
 
+    private void ensureNotificationPermission(boolean force) {
+        if (Build.VERSION.SDK_INT < 33) return;
+        if (checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) return;
+        if (!force && getPreferences(MODE_PRIVATE).getBoolean("notif_perm_asked", false)) return;
+        getPreferences(MODE_PRIVATE).edit().putBoolean("notif_perm_asked", true).apply();
+        requestPermissions(new String[] {android.Manifest.permission.POST_NOTIFICATIONS}, 902);
+    }
+
     private void showNotificationsDialog() {
-        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(new String[] {android.Manifest.permission.POST_NOTIFICATIONS}, 902);
-        }
+        ensureNotificationPermission(true);
         LinearLayout box = column();
         box.setPadding(dp(18), dp(10), dp(18), dp(6));
         CheckBox notifToggle = new CheckBox(this);
