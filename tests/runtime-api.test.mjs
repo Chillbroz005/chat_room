@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
-import { sendRoomPush } from '../lib/push.js';
+import { sendRoomPush, mentionsName } from '../lib/push.js';
 import { onRequest } from '../functions/api/[[path]].js';
 
 let DatabaseSync = null;
@@ -649,4 +649,109 @@ test('runtime: push registration requires membership, excludes sender, handles s
   requests.length=0;await sendRoomPush(DB,env,room,message.id);
   assert.equal(requests.length,0,'departed member gets no push');
  }finally{globalThis.fetch=original;}
+});
+
+test('runtime: guest ownership survives the public room limit and private previews/session access stay private', {skip:!DatabaseSync}, async()=>{
+ const DB=createTestDb(),env={SESSION_SECRET:secret,DB};
+ async function call(path,body,cookie='',method=body===undefined?'GET':'POST'){
+  return onRequest({request:new Request('https://example.test/api/'+path,{method,headers:{'content-type':'application/json',Cookie:cookie},...(body===undefined?{}:{body:JSON.stringify(body)})}),env});
+ }
+ const created=await call('rooms',{name:'Private room',creatorName:'Owner',password:'roompass123',expiresMinutes:60});
+ const owner=cookieHeader(created),room=(await created.json()).room.id;
+ for(let i=0;i<101;i++)await DB.prepare('INSERT INTO rooms(id,name,creator_name,creator_id,created_at,expires_at) VALUES(?,?,?,?,?,?)').bind('PUB'+String(i).padStart(3,'0'),'Public '+i,'Other','other',Date.now()+i+100,Date.now()+3600000).run();
+ const mine=(await (await call('rooms',undefined,owner)).json()).rooms.find(r=>r.id===room);
+ assert.equal((await call('rooms/'+room+'/join',{},owner)).status,200);
+ const ownerState=await (await call('rooms/'+room,undefined,owner)).json();
+ assert.equal(ownerState.member.role,'admin','resuming original signed admin session preserves role');
+ assert.equal(mine.isYourRoom,true,'guest creator must see My rooms even when older than 100 public rooms');
+ const outsider=(await (await call('rooms')).json()).rooms.find(r=>r.id===room);
+ assert.equal(outsider,undefined,'private membership is not fabricated to force it into the public limit');
+ const joined=await call('rooms/'+room+'/join',{password:'roompass123',displayName:'Reader'});
+ const reader=cookieHeader(joined);
+ assert.equal((await call('rooms/'+room+'/join',{},reader)).status,200,'existing member need not re-enter password');
+ assert.equal((await call('rooms/'+room+'/username',{displayName:'NewReader'},reader,'PATCH')).status,200);
+ assert.equal((await call('rooms/'+room+'/join',{},reader)).status,200,'renaming does not revoke password access');
+ const sent=await call('rooms/'+room+'/messages',{text:'Secret text'},owner);
+ await sent.json();
+ await call('rooms/'+room+'/messages',{text:'My own reply'},reader);
+ let row=(await (await call('rooms',undefined,reader)).json()).rooms.find(r=>r.id===room);
+ assert.equal(row.isJoined,true);assert.equal(row.lastMessage.text,'Message received');assert.equal(row.lastMessage.displayName,'');
+ row=(await (await call('rooms',undefined,reader)).json()).rooms.find(r=>r.id===room);
+ await call('rooms/'+room+'/messages',{text:'Next private message'},owner);
+ row=(await (await call('rooms',undefined,reader)).json()).rooms.find(r=>r.id===room);
+ assert.equal((await call('rooms/'+room+'/leave',{},reader)).status,200);
+ assert.equal((await call('rooms/'+room+'/join',{},reader)).status,403,'explicit leave revokes remembered password access');
+});
+test('runtime: all-room push keeps locked rooms subscribed and never transmits their message body', {skip:!DatabaseSync}, async()=>{
+ const DB=createTestDb(),env={SESSION_SECRET:secret,DB};
+ async function call(path,body,cookie=''){return onRequest({request:new Request('https://example.test/api/'+path,{method:'POST',headers:{'content-type':'application/json',Cookie:cookie},body:JSON.stringify(body)}),env});}
+ const a=await call('rooms',{name:'Locked',creatorName:'Host',password:'roompass123',expiresMinutes:60}),host=cookieHeader(a),locked=(await a.json()).room.id;
+ const b=await call('rooms',{name:'Open',creatorName:'Host',expiresMinutes:60},host),open=(await b.json()).room.id;
+ const joined=await call('rooms/'+locked+'/join',{password:'roompass123',displayName:'Alice'}),reader=cookieHeader(joined);
+ await call('rooms/'+open+'/join',{displayName:'Alice'},reader);
+ const sent=await call('rooms/'+locked+'/messages',{text:'hello @Alice private content'},host),message=(await sent.json()).message;
+ env.FCM_SERVICE_ACCOUNT='configured';
+ const token='all_rooms_device_token_12345678901234567890';
+ const registered=await call('push',{allRooms:true,token},reader);
+ assert.equal(registered.status,200);assert.deepEqual(new Set((await registered.json()).rooms),new Set([locked,open]));
+ const keys=await crypto.subtle.generateKey({name:'RSASSA-PKCS1-v1_5',modulusLength:2048,publicExponent:new Uint8Array([1,0,1]),hash:'SHA-256'},true,['sign','verify']);
+ const raw=await crypto.subtle.exportKey('pkcs8',keys.privateKey);
+ env.FCM_SERVICE_ACCOUNT=JSON.stringify({project_id:'test',client_email:'test@example.test',private_key:'-----BEGIN PRIVATE KEY-----\n'+Buffer.from(raw).toString('base64')+'\n-----END PRIVATE KEY-----'});
+ const original=globalThis.fetch,requests=[];
+ globalThis.fetch=async(url,options)=>{if(String(url).includes('oauth2.googleapis.com'))return Response.json({access_token:'test'});requests.push(JSON.parse(options.body));return Response.json({name:'accepted'});};
+ try{
+  await sendRoomPush(DB,env,locked,message.id);
+  assert.equal(requests.length,1);const payload=requests[0].message.data;
+  assert.equal(payload.locked,'1');assert.equal(payload.body,'Message received');assert.equal(payload.mentioned,'1');
+  assert.ok(!JSON.stringify(payload).includes('private content'));
+ }finally{globalThis.fetch=original;}
+});
+test('mention detection uses complete usernames',()=>{
+ assert.equal(mentionsName('hello @Alice!','Alice'),true);
+ assert.equal(mentionsName('@ALICE hello','Alice'),true);
+ assert.equal(mentionsName('@Alicex hello','Alice'),false);
+ assert.equal(mentionsName('contactfoo@alice','alice'),false);
+ assert.equal(mentionsName('@Alice Fox!','Alice Fox'),true);
+});
+
+test('runtime: guest-created rooms attach to an authenticated account without transferring existing ownership', {skip:!DatabaseSync}, async()=>{
+ const DB=createTestDb(),env={SESSION_SECRET:secret,DB};
+ const call=(path,body,cookie='',method=body===undefined?'GET':'POST')=>onRequest({request:new Request('https://example.test/api/'+path,{method,headers:{'content-type':'application/json',Cookie:cookie},...(body===undefined?{}:{body:JSON.stringify(body)})}),env});
+ const created=await call('rooms',{name:'Guest-owned',creatorName:'Guest',expiresMinutes:60}),guest=cookieHeader(created),id=(await created.json()).room.id;
+ const signup=await call('account/signup',{username:'RoomOwner',email:'roomowner@example.test',password:'password123'},guest);assert.equal(signup.status,201);
+ const login=await call('account/login',{username:'RoomOwner',password:'password123'}),otherDevice=cookieHeader(login);
+ const rooms=(await (await call('rooms',undefined,otherDevice)).json()).rooms;
+ assert.equal(rooms.find(r=>r.id===id).isYourRoom,true,'My rooms works across devices after guest signs in');
+ const before=await DB.prepare('SELECT creator_account_id FROM rooms WHERE id=?').bind(id).first();
+ await call('account/logout',{},guest);
+ await call('account/signup',{username:'DifferentOwner',email:'different@example.test',password:'password123'},guest);
+ const after=await DB.prepare('SELECT creator_account_id FROM rooms WHERE id=?').bind(id).first();
+ assert.equal(after.creator_account_id,before.creator_account_id,'signing in as someone else must not transfer prior ownership');
+});
+
+test('runtime: multi-room push uses the existing schema and survives anchor expiry and deletion', {skip:!DatabaseSync}, async()=>{
+ const DB=createTestDb(),env={SESSION_SECRET:secret,DB};
+ const call=(path,body,cookie='',method=body===undefined?'GET':'POST')=>onRequest({request:new Request('https://example.test/api/'+path,{method,headers:{'content-type':'application/json',Cookie:cookie},...(body===undefined?{}:{body:JSON.stringify(body)})}),env});
+ const a=await call('rooms',{name:'One',creatorName:'Host',expiresMinutes:60}),host=cookieHeader(a),one=(await a.json()).room.id;
+ const b=await call('rooms',{name:'Two',creatorName:'Host',expiresMinutes:60},host),two=(await b.json()).room.id;
+ const joined=await call('rooms/'+one+'/join',{displayName:'Reader'}),reader=cookieHeader(joined);
+ await call('rooms/'+two+'/join',{displayName:'Reader'},reader);
+ env.FCM_SERVICE_ACCOUNT='configured';const token='existing_table_device_token_12345678901234567890';
+ assert.equal((await call('push',{allRooms:true,token},reader)).status,200);
+ let row=await DB.prepare('SELECT room_id FROM push_subscriptions WHERE token=?').bind(token).first();
+ const other=row.room_id===one?two:one;
+ await DB.prepare('UPDATE rooms SET expires_at=? WHERE id=?').bind(Date.now()-1,row.room_id).run();
+ assert.equal((await call('rooms',undefined,reader)).status,200);
+ row=await DB.prepare('SELECT room_id FROM push_subscriptions WHERE token=?').bind(token).first();
+ assert.equal(row.room_id,other,'move registration before expired anchor cascades');
+ const third=await call('rooms',{name:'Three',creatorName:'Host',expiresMinutes:60},host),three=(await third.json()).room.id;
+ await call('rooms/'+three+'/join',{displayName:'Reader'},reader);
+ assert.equal((await call('push',{allRooms:true,token},reader)).status,200);
+ row=await DB.prepare('SELECT room_id FROM push_subscriptions WHERE token=?').bind(token).first();
+ const survivor=row.room_id===other?three:other;
+ assert.equal((await call('rooms/'+row.room_id,undefined,host,'DELETE')).status,200);
+ row=await DB.prepare('SELECT room_id FROM push_subscriptions WHERE token=?').bind(token).first();
+ assert.equal(row.room_id,survivor,'move registration before deleting anchor');
+ const extra=await DB.prepare("SELECT name FROM sqlite_master WHERE name IN ('room_read_receipts','device_room_push_subscriptions')").all();
+ assert.deepEqual(extra.results,[],'no additional migration is needed');
 });

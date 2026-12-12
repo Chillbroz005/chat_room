@@ -42,7 +42,7 @@ jobs:
         env:
           HUSKY_BACKEND_URL: ${{ vars.HUSKY_BACKEND_URL }}
           HUSKY_FIREBASE_CONFIG: ${{ secrets.HUSKY_FIREBASE_CONFIG }}
-        run: gradle --no-daemon :app:assembleDebug :app:lintDebug "-PhuskyBackendUrl=$HUSKY_BACKEND_URL"
+        run: gradle --no-daemon :app:assembleDebug :app:lintDebug :app:testDebugUnitTest "-PhuskyBackendUrl=$HUSKY_BACKEND_URL"
       - uses: actions/upload-artifact@v4
         with:
           name: husky-android-debug

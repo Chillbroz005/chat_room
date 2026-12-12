@@ -1,4 +1,4 @@
-import { registerPush, sendRoomPush, queueRoomPush } from '../../lib/push.js';
+import { registerPush, sendRoomPush, queueRoomPush, pushAnchorStatement } from '../../lib/push.js';
 const json=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{'content-type':'application/json; charset=utf-8','cache-control':'no-store','x-content-type-options':'nosniff','x-frame-options':'DENY','referrer-policy':'no-referrer','permissions-policy':'camera=(), microphone=(), geolocation=()'}});
 const fail=(message,status=400)=>json({error:message},status);
 const now=()=>Date.now();
@@ -14,7 +14,7 @@ async function hasPrimaryKey(db,roomId,key){
  const primary=await db.prepare("SELECT key_hash FROM room_admins WHERE room_id=? AND visitor_id='__admin_key__'").bind(roomId).first();
  return !!primary&&await digest(key)===primary.key_hash;
 }
-async function admin(db,req,id,env){const v=visitor(req);if(!v)return false;if(isMaster(req,env))return true;if(await db.prepare('SELECT 1 FROM blocked WHERE room_id=? AND visitor_id=?').bind(id,v).first())return false;if(await db.prepare('SELECT 1 FROM room_admins WHERE room_id=? AND visitor_id=?').bind(id,`__invite_guest__:${v}`).first())return false;if(await db.prepare('SELECT 1 FROM room_admins WHERE room_id=? AND visitor_id=?').bind(id,`__member_only__:${v}`).first())return false;const key=req.headers.get('X-Admin-Key')||'';if(key){const row=await db.prepare('SELECT key_hash FROM room_admins WHERE room_id=? AND visitor_id=?').bind(id,v).first();if(row&&await digest(key)===row.key_hash)return true}const account=await currentAccount(db,req);if(account){const owner=await db.prepare('SELECT creator_account_id FROM rooms WHERE id=?').bind(id).first();if(owner?.creator_account_id&&owner.creator_account_id===account.id)return true}return false}
+async function admin(db,req,id,env){const v=visitor(req);if(!v)return false;if(isMaster(req,env))return true;if(await db.prepare('SELECT 1 FROM blocked WHERE room_id=? AND visitor_id=?').bind(id,v).first())return false;if(await db.prepare('SELECT 1 FROM room_admins WHERE room_id=? AND visitor_id=?').bind(id,`__invite_guest__:${v}`).first())return false;if(await db.prepare('SELECT 1 FROM room_admins WHERE room_id=? AND visitor_id=?').bind(id,`__member_only__:${v}`).first())return false;const key=req.headers.get('X-Admin-Key')||'';if(key){const row=await db.prepare('SELECT key_hash FROM room_admins WHERE room_id=? AND visitor_id=?').bind(id,v).first();if(row&&await digest(key)===row.key_hash)return true}else if(await db.prepare('SELECT 1 FROM room_admins WHERE room_id=? AND visitor_id=?').bind(id,v).first())return true;const account=await currentAccount(db,req);if(account){const owner=await db.prepare('SELECT creator_account_id FROM rooms WHERE id=?').bind(id).first();if(owner?.creator_account_id&&owner.creator_account_id===account.id)return true}return false}
 function isMaster(req,env){const expected=env.MASTER_ADMIN_CODE;const supplied=req.headers.get('X-Master-Code')||'';return !!expected&&supplied===expected}
 async function member(db,req,id){const v=visitor(req);if(!v)return null;return db.prepare('SELECT * FROM members WHERE room_id=? AND visitor_id=?').bind(id,v).first()}
 async function activity(db,id,text){await db.prepare('INSERT INTO activity(room_id,text,created_at) VALUES(?,?,?)').bind(id,text,now()).run()}
@@ -177,7 +177,7 @@ async function handleRequest({request,env,context}){
  const db=env.DB.withSession('first-primary'),method=request.method,path=new URL(request.url).pathname.replace(/^\/api\/?/,'').split('/').filter(Boolean).map(decodeURIComponent),master=isMaster(request,env);
  try{
   const offeredMaster=request.headers.get('X-Master-Code')||'';if(offeredMaster&&!master){const ip=await digest(request.headers.get('CF-Connecting-IP')||visitor(request)),attempts=await db.prepare('SELECT COUNT(*) n FROM master_attempts WHERE visitor_id=? AND created_at>?').bind(ip,now()-900000).first();if((attempts?.n||0)>=5)return fail('Too many master-code attempts. Try again in 15 minutes.',429);await db.prepare('INSERT INTO master_attempts(visitor_id,created_at) VALUES(?,?)').bind(ip,now()).run()}
-  await db.prepare('DELETE FROM rooms WHERE expires_at<=?').bind(now()).run();
+  await db.batch([pushAnchorStatement(db,method==='DELETE'&&path[0]==='rooms'&&path.length===2?path[1].toUpperCase():''),db.prepare('DELETE FROM rooms WHERE expires_at<=?').bind(now())]);
   if(path.length===1&&path[0]==='push'&&['POST','DELETE'].includes(method)){
    if(!await consumeRateLimit(db,'push_registration',visitor(request),30,60000))return fail('Please retry later.',429);
    return registerPush(db,env,request,visitor(request));
@@ -214,6 +214,7 @@ async function handleRequest({request,env,context}){
     if(!account||!constantTimeEqual(await accountPasswordHash(password,account.password_salt),account.password_hash))return fail('Incorrect username/email or password.',401)
    }
    await db.prepare('DELETE FROM browser_accounts WHERE visitor_id=?').bind(v).run();await db.prepare('INSERT INTO browser_accounts(visitor_id,account_id,linked_at) VALUES(?,?,?)').bind(v,account.id,now()).run();
+   await db.prepare('UPDATE rooms SET creator_account_id=? WHERE creator_id=? AND creator_account_id IS NULL').bind(account.id,v).run();
    const activeRooms=await db.prepare('SELECT room_id FROM members WHERE visitor_id=?').bind(v).all();
    for(const r of (activeRooms.results||[])){
     if(!await isUsernameTaken(db,r.room_id,account.username,v,account.id)){
@@ -221,12 +222,28 @@ async function handleRequest({request,env,context}){
      await reserveRoomUsername(db,r.room_id,v,account.username);
     }
    }
-   await db.prepare('UPDATE rooms SET creator_name=? WHERE creator_id=?').bind(account.username,v).run();return json({account:{username:account.username,avatar:account.avatar}},action==='signup'?201:200)
+   await db.prepare('UPDATE rooms SET creator_name=? WHERE creator_id=? AND creator_account_id=?').bind(account.username,v,account.id).run();return json({account:{username:account.username,avatar:account.avatar}},action==='signup'?201:200)
   }
   if(path.length===2&&path[0]==='account'&&path[1]==='logout'&&method==='POST'){await db.prepare('DELETE FROM browser_accounts WHERE visitor_id=?').bind(visitor(request)).run();return json({ok:true})}
   if(path.length===2&&path[0]==='account'&&path[1]==='profile'&&method==='POST'){const account=await currentAccount(db,request);if(!account)return fail('Log in first.',401);const b=await request.json(),avatar=String(b.avatar||'');if(!accountAvatars.includes(avatar))return fail('Choose a supported profile icon.');await db.prepare('UPDATE accounts SET avatar=? WHERE id=?').bind(avatar,account.id).run();return json({account:{username:account.username,avatar}})}
   if(path.length===1&&path[0]==='rooms'&&method==='GET'){
-   const stamp=now(),account=await currentAccount(db,request);const [rows,stats]=await Promise.all([db.prepare("SELECT r.*,COUNT(m.visitor_id) member_count,SUM(CASE WHEN m.last_seen>? THEN 1 ELSE 0 END) online_count,(SELECT COUNT(*) FROM messages x WHERE x.room_id=r.id AND x.kind!='event') message_count FROM rooms r LEFT JOIN members m ON m.room_id=r.id WHERE r.expires_at>? GROUP BY r.id ORDER BY r.created_at DESC LIMIT 100").bind(stamp-30000,stamp).all(),db.prepare("SELECT (SELECT COUNT(*) FROM rooms WHERE expires_at>?) room_count,(SELECT COUNT(*) FROM messages m JOIN rooms r ON r.id=m.room_id WHERE r.expires_at>? AND m.kind!='event') message_count,(SELECT COUNT(*) FROM members m JOIN rooms r ON r.id=m.room_id WHERE r.expires_at>?) member_count,(SELECT COUNT(*) FROM members m JOIN rooms r ON r.id=m.room_id WHERE r.expires_at>? AND m.last_seen>?) online_count").bind(stamp,stamp,stamp,stamp,stamp-30000).first()]);return json({rooms:(rows.results||[]).map(r=>({...safeRoom(r,r.member_count),isYourRoom:!!account&&r.creator_account_id===account.id,onlineCount:r.online_count||0,messageCount:r.message_count})),stats:{rooms:stats?.room_count||0,messages:stats?.message_count||0,members:stats?.member_count||0,online:stats?.online_count||0}});
+   const stamp=now(),account=await currentAccount(db,request),v=visitor(request);
+   const rows=await db.prepare(`SELECT r.*,COUNT(m.visitor_id) member_count,SUM(CASE WHEN m.last_seen>? THEN 1 ELSE 0 END) online_count,
+    (SELECT COUNT(*) FROM messages x WHERE x.room_id=r.id AND x.kind!='event') message_count,
+    self.visitor_id AS joined_visitor,lm.id AS last_message_id,lm.text AS last_text,lm.kind AS last_kind,lm.display_name AS last_sender,lm.created_at AS last_message_at
+    FROM rooms r LEFT JOIN members m ON m.room_id=r.id
+    LEFT JOIN members self ON self.room_id=r.id AND self.visitor_id=? AND NOT EXISTS(SELECT 1 FROM blocked bx WHERE bx.room_id=r.id AND bx.visitor_id=self.visitor_id)
+    LEFT JOIN messages lm ON lm.id=(SELECT MAX(x.id) FROM messages x WHERE x.room_id=r.id AND x.kind!='event')
+    WHERE r.expires_at>? AND (r.creator_id=? OR r.creator_account_id=? OR self.visitor_id IS NOT NULL
+     OR r.id IN(SELECT id FROM rooms WHERE expires_at>? ORDER BY created_at DESC LIMIT 100))
+    GROUP BY r.id ORDER BY COALESCE(lm.created_at,r.created_at) DESC,r.created_at DESC,r.id`).bind(stamp-30000,v,stamp,v,account?.id||'',stamp).all();
+   const stats=await db.prepare("SELECT (SELECT COUNT(*) FROM rooms WHERE expires_at>?) room_count,(SELECT COUNT(*) FROM messages m JOIN rooms r ON r.id=m.room_id WHERE r.expires_at>? AND m.kind!='event') message_count,(SELECT COUNT(*) FROM members m JOIN rooms r ON r.id=m.room_id WHERE r.expires_at>?) member_count,(SELECT COUNT(*) FROM members m JOIN rooms r ON r.id=m.room_id WHERE r.expires_at>? AND m.last_seen>?) online_count").bind(stamp,stamp,stamp,stamp,stamp-30000).first();
+   return json({rooms:(rows.results||[]).map(r=>({...safeRoom(r,r.member_count),
+    isYourRoom:r.creator_id===v||!!account&&r.creator_account_id===account.id,isJoined:!!r.joined_visitor,
+    onlineCount:r.online_count||0,messageCount:r.message_count,
+    lastMessageId:r.joined_visitor?(r.last_message_id||0):0,lastActivityAt:r.last_message_at||r.created_at,
+    lastMessage:r.joined_visitor&&r.last_message_id?{text:r.password_hash?'Message received':r.last_text,displayName:r.password_hash?'':r.last_sender,kind:r.last_kind,createdAt:r.last_message_at}:null
+   })),stats:{rooms:stats?.room_count||0,messages:stats?.message_count||0,members:stats?.member_count||0,online:stats?.online_count||0}});
   }
   if(path.length===1&&path[0]==='master'&&method==='GET'){
    if(!master)return fail('Master admin access is required.',403);
@@ -257,7 +274,7 @@ async function handleRequest({request,env,context}){
     return stub.fetch(new Request('https://realtime/connect',request));
    }
 if(path.length===2&&method==='GET'){
-   const account=await currentAccount(db,request),isYourRoom=!!account&&room.creator_account_id===account.id;let m=await member(db,request,id);if(master&&m){await db.prepare('DELETE FROM members WHERE room_id=? AND visitor_id=?').bind(id,visitor(request)).run();m=null}if(!m&&!master){if(await db.prepare('SELECT 1 FROM blocked WHERE room_id=? AND visitor_id=?').bind(id,visitor(request)).first())return fail('You are blocked from this room.',403);return json({room:{...await publicRoom(db,id),isYourRoom}})}
+   const account=await currentAccount(db,request),isYourRoom=room.creator_id===visitor(request)||!!account&&room.creator_account_id===account.id;let m=await member(db,request,id);if(master&&m){await db.prepare('DELETE FROM members WHERE room_id=? AND visitor_id=?').bind(id,visitor(request)).run();m=null}if(!m&&!master){if(await db.prepare('SELECT 1 FROM blocked WHERE room_id=? AND visitor_id=?').bind(id,visitor(request)).first())return fail('You are blocked from this room.',403);return json({room:{...await publicRoom(db,id),isYourRoom}})}
    const isAdmin=await admin(db,request,id,env),v=visitor(request);if(m)await db.prepare('UPDATE members SET last_seen=? WHERE room_id=? AND visitor_id=?').bind(now(),id,v).run();
    const messageSql=master?'SELECT m.*,ba.account_id AS sender_account_id,CASE WHEN a.visitor_id IS NULL THEN 0 ELSE 1 END AS is_admin FROM messages m LEFT JOIN browser_accounts ba ON ba.visitor_id=m.sender_id LEFT JOIN room_admins a ON a.room_id=m.room_id AND a.visitor_id=m.sender_id WHERE m.room_id=? ORDER BY m.id':'SELECT m.*,ba.account_id AS sender_account_id,CASE WHEN a.visitor_id IS NULL THEN 0 ELSE 1 END AS is_admin FROM messages m LEFT JOIN browser_accounts ba ON ba.visitor_id=m.sender_id LEFT JOIN room_admins a ON a.room_id=m.room_id AND a.visitor_id=m.sender_id WHERE m.room_id=? ORDER BY m.id DESC LIMIT 150';
    const activitySql=master?'SELECT text,created_at FROM activity WHERE room_id=? ORDER BY id':'SELECT text,created_at FROM activity WHERE room_id=? ORDER BY id DESC LIMIT 40';
@@ -332,6 +349,10 @@ if(path.length===2&&method==='GET'){
     }
     await db.prepare('INSERT INTO members(room_id,visitor_id,display_name,joined_at,last_seen) VALUES(?,?,?,?,?)').bind(id,v,dn,now(),now()).run();await activity(db,id,`${dn} joined the room`);await roomEvent(db,id,`${dn} joined the room`);
    }else await db.prepare('UPDATE members SET last_seen=? WHERE room_id=? AND visitor_id=?').bind(now(),id,v).run();
+   if(existing&&!explicitPassword&&!credential&&!suppliedInvite){
+    const isAdmin=await admin(db,request,id,env);
+    return json({room:{...await publicRoom(db,id),isYourRoom:room.creator_id===v||isOwner},member:{displayName:existing.display_name,role:isAdmin?'admin':'member',isCreator:room.creator_id===v||isOwner,isMaster:false}});
+   }
    const ownerAutoAdmin=isOwner&&!explicitPassword&&!inviteAuthorized;
    if(inviteAuthorized){
     await db.prepare('INSERT OR REPLACE INTO room_admins(room_id,visitor_id,key_hash) VALUES(?,?,?)').bind(id,`__invite_guest__:${v}`,await digest('invite-guest')).run();
