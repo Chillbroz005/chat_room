@@ -2,19 +2,28 @@ package com.chillbroz.huskychat;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
 import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
+import android.content.res.Configuration;
+import android.media.AudioAttributes;
 import android.media.Ringtone;
 import android.media.RingtoneManager;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.hardware.biometrics.BiometricPrompt;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.CancellationSignal;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.Editable;
@@ -110,6 +119,7 @@ public final class MainActivity extends Activity {
     private LinearLayout root;
     private TextView status;
     private TextView roomSubtitle;
+    private TextView topUsernameBtn;
     private TextView settingsActionBtn;
     private TextView mutedBanner;
     private LinearLayout replyBanner;
@@ -157,9 +167,9 @@ public final class MainActivity extends Activity {
 
     private final Runnable refresh = new Runnable() {
         @Override public void run() {
-            if (!visible || roomId == null) return;
+            if (roomId == null) return;
             refreshChat();
-            main.postDelayed(this, 4000);
+            main.postDelayed(this, visible ? 4000 : 7000);
         }
     };
 
@@ -245,7 +255,7 @@ public final class MainActivity extends Activity {
     @Override protected void onStop() {
         visible = false;
         wasBackgrounded = true;
-        main.removeCallbacks(refresh);
+        if (roomId == null) main.removeCallbacks(refresh);
         super.onStop();
     }
 
@@ -292,8 +302,8 @@ public final class MainActivity extends Activity {
             showAccountOptions();
             return;
         }
-        simpleScreen("Husky", "Connecting…");
-        run(() -> api.request("GET", "account", null), data -> {
+        simpleScreen("Husky", "");
+        runSilent(() -> api.request("GET", "account", null), data -> {
             JSONObject account = data.optJSONObject("account");
             if (account == null) {
                 signedInAccount = false;
@@ -484,19 +494,21 @@ public final class MainActivity extends Activity {
         LinearLayout headerRow = row();
         LinearLayout titleCol = column();
         TextView brand = label("Husky", 22, WHITE, true);
-        TextView sub = label(signedInAccount ? "@" + username : "Guest mode", 12, WA_MUTED);
+        String homeName = signedInAccount ? "@" + username : (myDisplayName.isEmpty() ? "Guest" : myDisplayName);
+        TextView sub = label(homeName, 12, WA_MUTED);
         titleCol.addView(brand);
         titleCol.addView(sub);
         headerRow.addView(titleCol, new LinearLayout.LayoutParams(0, -2, 1));
 
-        TextView joinPill = label("Join", 13, WA_FAB, true);
-        joinPill.setBackground(shape(WA_INCOMING, 14));
-        joinPill.setPadding(dp(12), dp(6), dp(12), dp(6));
+        TextView joinPill = label("Join", 14, WA_FAB, true);
+        joinPill.setBackground(shape(WA_INCOMING, 16));
+        joinPill.setPadding(dp(14), dp(7), dp(14), dp(7));
         LinearLayout.LayoutParams jpLp = new LinearLayout.LayoutParams(-2, -2);
         jpLp.rightMargin = dp(4);
+        jpLp.gravity = Gravity.CENTER_VERTICAL;
         joinPill.setOnClickListener(v -> { if (!busy) showJoinDialog("", false); });
         headerRow.addView(joinPill, jpLp);
-        headerRow.addView(overflowAction(anchor -> {
+        TextView homeMenuBtn = overflowAction(anchor -> {
             PopupMenu menu = new PopupMenu(this, anchor);
             menu.getMenu().add(0, 1, 0, "Settings");
             menu.getMenu().add(0, 2, 1, "Refresh rooms");
@@ -518,7 +530,9 @@ public final class MainActivity extends Activity {
                 return true;
             });
             menu.show();
-        }));
+        });
+        homeMenuBtn.setTextSize(24);
+        headerRow.addView(homeMenuBtn);
         topBar.addView(headerRow);
 
         // Inline WhatsApp-style Search Box
@@ -616,7 +630,7 @@ public final class MainActivity extends Activity {
     }
 
     private void fetchRooms() {
-        run(() -> api.request("GET", "rooms", null), data -> {
+        runSilent(() -> api.request("GET", "rooms", null), data -> {
             cachedRooms = data.optJSONArray("rooms");
             if (cachedRooms == null) cachedRooms = new JSONArray();
             status.setVisibility(View.GONE);
@@ -929,8 +943,17 @@ public final class MainActivity extends Activity {
         titleCol.setOnClickListener(v -> showRoomInfoDialog());
         topBar.addView(titleCol, new LinearLayout.LayoutParams(0, -2, 1));
 
-        topBar.addView(iconAction("✎", "Change username", this::showRenameDialog));
-        topBar.addView(iconAction("↪", "Leave room", () -> { busy = false; leaveRoom(true); }));
+        topUsernameBtn = label(myDisplayName + " ↻", 12, WA_FAB, true);
+        topUsernameBtn.setBackground(shape(WA_INCOMING, 12));
+        topUsernameBtn.setPadding(dp(9), dp(5), dp(9), dp(5));
+        topUsernameBtn.setSingleLine();
+        topUsernameBtn.setMaxWidth(dp(130));
+        topUsernameBtn.setEllipsize(TextUtils.TruncateAt.END);
+        topUsernameBtn.setOnClickListener(v -> regenerateUsername());
+        LinearLayout.LayoutParams unLp = new LinearLayout.LayoutParams(-2, -2);
+        unLp.rightMargin = dp(4);
+        topBar.addView(topUsernameBtn, unLp);
+
         settingsActionBtn = iconAction("⚙", "Room settings", this::showRoomSettingsDialog);
         settingsActionBtn.setVisibility("admin".equals(myRole) ? View.VISIBLE : View.GONE);
         topBar.addView(settingsActionBtn);
@@ -1323,6 +1346,9 @@ public final class MainActivity extends Activity {
         if (settingsActionBtn != null) {
             settingsActionBtn.setVisibility("admin".equals(myRole) ? View.VISIBLE : View.GONE);
         }
+        if (topUsernameBtn != null) {
+            topUsernameBtn.setText(myDisplayName + " ↻");
+        }
 
         JSONArray membersArr = data.optJSONArray("members");
         int totalMembers = membersArr == null ? 0 : membersArr.length();
@@ -1357,7 +1383,12 @@ public final class MainActivity extends Activity {
                 String msgKey = roomId + ":" + last.optLong("id");
                 if (!wasEmpty && !msgKey.equals(lastNotifiedMsgKey)
                     && !last.optBoolean("isMine") && !"event".equals(last.optString("kind"))) {
-                    playNotificationSound();
+                    if (visible) playNotificationSound();
+                    else postSystemNotification(
+                        room.optString("name", "Husky"),
+                        last.optString("displayName", "Member") + ": "
+                            + ("gif".equals(last.optString("kind")) ? "Sent a GIF/Sticker" : last.optString("text", ""))
+                    );
                 }
                 lastNotifiedMsgKey = msgKey;
             }
@@ -1646,6 +1677,32 @@ public final class MainActivity extends Activity {
     private void clearReply() {
         replyToId = 0;
         if (replyBanner != null) replyBanner.setVisibility(View.GONE);
+    }
+
+    private static final String[] WORD_ADJ = {
+        "Amber", "Brisk", "Calm", "Clever", "Cosmic", "Daring", "Gentle", "Golden", "Happy", "Jolly",
+        "Lucky", "Mellow", "Misty", "Quiet", "Silver", "Sunny", "Swift", "Velvet", "Wild", "Witty"
+    };
+    private static final String[] WORD_NOUN = {
+        "Badger", "Comet", "Dolphin", "Falcon", "Fox", "Gecko", "Heron", "Husky", "Koala", "Lynx",
+        "Marten", "Otter", "Panda", "Puffin", "Raven", "Robin", "Tiger", "Wombat", "Finch", "Hawk"
+    };
+
+    private void regenerateUsername() {
+        if (roomId == null || busy) return;
+        SecureRandom rng = new SecureRandom();
+        String sep = new String[] {" ", "_", "-"}[rng.nextInt(3)];
+        String next = WORD_ADJ[rng.nextInt(WORD_ADJ.length)] + sep + WORD_NOUN[rng.nextInt(WORD_NOUN.length)];
+        if (next.length() > 24) next = next.substring(0, 24);
+        final String candidate = next;
+        runSilent(() -> api.request("PATCH", "rooms/" + roomId + "/username", json("displayName", candidate), roomAdminKey),
+            res -> {
+                myDisplayName = res.optString("displayName", candidate);
+                if (topUsernameBtn != null) topUsernameBtn.setText(myDisplayName + " ↻");
+                toast("Username: " + myDisplayName);
+                rendered = "";
+                refreshChat();
+            }, this::showErrorToast);
     }
 
     private void showRenameDialog() {
@@ -1942,11 +1999,19 @@ public final class MainActivity extends Activity {
         root.addView(divTop, new LinearLayout.LayoutParams(-1, dp(1)));
 
         root.addView(settingsRow("👤", "Account",
-            signedInAccount ? "Sign out of @" + username : "Sign in or create a permanent account",
-            () -> { if (signedInAccount) signOut(); else showAccountOptions(); }));
+            signedInAccount ? "Signed in as @" + username + " · Tap to manage" : "Sign in or create an account",
+            this::showAccountQuickDialog));
 
-        String lockSub = isAppLockEnabled() ? "PIN lock enabled (stored on phone only)" : "Set a local PIN to lock Husky";
+        String lockSub = isAppLockEnabled()
+            ? (isBiometricEnabled() ? "4-digit PIN + Fingerprint enabled" : "4-digit PIN enabled (phone only)")
+            : "Set a 4-digit PIN or Fingerprint lock";
         root.addView(settingsRow("🔒", "App Lock & Privacy", lockSub, this::showAppLockAndPrivacyDialog));
+
+        String themeMode = getPreferences(MODE_PRIVATE).getString("theme_mode", "dark");
+        String themeLabel = "light".equals(themeMode) ? "Light" : ("system".equals(themeMode) ? "Follow system" : "Dark");
+        root.addView(settingsRow("🎨", "Theme",
+            "Current: " + themeLabel + " (Dark, Light, System)",
+            this::showThemeDialog));
 
         boolean notifOn = getPreferences(MODE_PRIVATE).getBoolean("notif_enabled", true);
         root.addView(settingsRow("🔔", "Notifications",
@@ -1987,7 +2052,46 @@ public final class MainActivity extends Activity {
         return item;
     }
 
+    private void showAccountQuickDialog() {
+        if (signedInAccount) {
+            new AlertDialog.Builder(this)
+                .setTitle("Account")
+                .setMessage("Signed in as @" + username + "\nYour username is kept across devices.")
+                .setNegativeButton("Close", null)
+                .setPositiveButton("Sign out", (d, w) -> signOut())
+                .show();
+        } else {
+            new AlertDialog.Builder(this)
+                .setTitle("Account")
+                .setMessage("Sign in to keep your username across devices, or create a new account.")
+                .setNeutralButton("Cancel", null)
+                .setNegativeButton("Sign up", (d, w) -> showAuth(true))
+                .setPositiveButton("Sign in", (d, w) -> showAuth(false))
+                .show();
+        }
+    }
+
+    private void showThemeDialog() {
+        String current = getPreferences(MODE_PRIVATE).getString("theme_mode", "dark");
+        int checked = "light".equals(current) ? 1 : ("system".equals(current) ? 2 : 0);
+        String[] options = {"Dark (WhatsApp)", "Light", "Follow system"};
+        String[] values = {"dark", "light", "system"};
+        new AlertDialog.Builder(this)
+            .setTitle("App theme")
+            .setSingleChoiceItems(options, checked, (d, which) -> {
+                getPreferences(MODE_PRIVATE).edit().putString("theme_mode", values[which]).apply();
+                d.dismiss();
+                toast("Theme set to " + options[which]);
+                showSettings();
+            })
+            .setNegativeButton("Cancel", null)
+            .show();
+    }
+
     private void showNotificationsDialog() {
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[] {android.Manifest.permission.POST_NOTIFICATIONS}, 902);
+        }
         LinearLayout box = column();
         box.setPadding(dp(18), dp(10), dp(18), dp(6));
         CheckBox notifToggle = new CheckBox(this);
@@ -2012,12 +2116,22 @@ public final class MainActivity extends Activity {
         LinearLayout box = column();
         box.setPadding(dp(18), dp(10), dp(18), dp(6));
         boolean enabled = isAppLockEnabled();
-        box.addView(waButton(enabled ? "Change App Lock PIN" : "Enable App Lock PIN", true, this::showAppLockSetupDialog));
+        box.addView(waButton(enabled ? "Change 4-digit PIN" : "Enable 4-digit PIN lock", true, this::showAppLockSetupDialog));
         if (enabled) {
+            box.addView(space(8));
+            CheckBox bioToggle = new CheckBox(this);
+            bioToggle.setText("Unlock with Fingerprint / Biometrics");
+            bioToggle.setTextColor(WA_INK);
+            bioToggle.setChecked(isBiometricEnabled());
+            bioToggle.setOnCheckedChangeListener((btn, checked) -> {
+                getPreferences(MODE_PRIVATE).edit().putBoolean("applock_biometric", checked).apply();
+                toast(checked ? "Fingerprint unlock enabled." : "Fingerprint unlock disabled.");
+            });
+            box.addView(bioToggle);
             box.addView(space(8));
             box.addView(waButton("Disable App Lock", false, () -> {
                 getPreferences(MODE_PRIVATE).edit()
-                    .remove("applock_pin_hash").remove("applock_pin_salt").apply();
+                    .remove("applock_pin_hash").remove("applock_pin_salt").remove("applock_biometric").apply();
                 toast("App Lock disabled.");
                 showSettings();
             }));
@@ -2034,21 +2148,20 @@ public final class MainActivity extends Activity {
     private void showAppLockSetupDialog() {
         LinearLayout box = column();
         box.setPadding(dp(18), dp(8), dp(18), dp(4));
-        EditText pinField = field("Enter 4–6 digit PIN (stored on phone only)",
-            InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD, 6);
-        EditText confirmField = field("Confirm PIN",
-            InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD, 6);
-        box.addView(pinField);
-        box.addView(confirmField);
+        box.addView(label("Enter a 4-digit PIN (stored only on this phone)", 13, WA_MUTED));
+        EditText[] boxes1 = createPinBoxes(box);
+        box.addView(space(10));
+        box.addView(label("Confirm 4-digit PIN", 13, WA_MUTED));
+        EditText[] boxes2 = createPinBoxes(box);
         new AlertDialog.Builder(this)
-            .setTitle("Set App Lock PIN")
+            .setTitle("Set 4-digit App Lock PIN")
             .setView(box)
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Save PIN", (d, w) -> {
-                String p1 = value(pinField);
-                String p2 = value(confirmField);
-                if (p1.length() < 4 || !p1.equals(p2)) {
-                    toast("PINs must match and be 4–6 digits.");
+                String p1 = readPinBoxes(boxes1);
+                String p2 = readPinBoxes(boxes2);
+                if (p1.length() != 4 || !p1.equals(p2)) {
+                    toast("Enter matching 4-digit PINs.");
                     return;
                 }
                 byte[] saltBytes = new byte[16];
@@ -2059,43 +2172,153 @@ public final class MainActivity extends Activity {
                     .putString("applock_pin_salt", salt)
                     .putString("applock_pin_hash", hash)
                     .apply();
-                toast("App Lock enabled.");
+                toast("4-digit App Lock enabled.");
                 showSettings();
             })
             .show();
     }
 
+    private EditText[] createPinBoxes(LinearLayout parent) {
+        LinearLayout row = row();
+        row.setGravity(Gravity.CENTER_HORIZONTAL);
+        row.setPadding(0, dp(6), 0, dp(4));
+        EditText[] boxes = new EditText[4];
+        for (int i = 0; i < 4; i++) {
+            final int idx = i;
+            EditText et = new EditText(this);
+            et.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD);
+            et.setFilters(new InputFilter[] {new InputFilter.LengthFilter(1)});
+            et.setGravity(Gravity.CENTER);
+            et.setTextSize(20);
+            et.setTypeface(Typeface.DEFAULT_BOLD);
+            et.setTextColor(WHITE);
+            et.setBackground(shape(WA_TEAL_DARK, 10));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(48), dp(54));
+            lp.setMargins(dp(5), 0, dp(5), 0);
+            et.setLayoutParams(lp);
+            boxes[i] = et;
+            row.addView(et);
+        }
+        for (int i = 0; i < 4; i++) {
+            final int idx = i;
+            boxes[i].addTextChangedListener(new TextWatcher() {
+                @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+                @Override public void onTextChanged(CharSequence s, int start, int before, int count) {
+                    if (s != null && s.length() == 1 && idx < 3) boxes[idx + 1].requestFocus();
+                }
+                @Override public void afterTextChanged(Editable s) {}
+            });
+        }
+        parent.addView(row);
+        return boxes;
+    }
+
+    private static String readPinBoxes(EditText[] boxes) {
+        StringBuilder sb = new StringBuilder(4);
+        for (EditText b : boxes) sb.append(b.getText().toString().trim());
+        return sb.toString();
+    }
+
     private boolean isAppLockEnabled() {
-        var prefs = getPreferences(MODE_PRIVATE);
-        return !prefs.getString("applock_pin_hash", "").isEmpty();
+        return !getPreferences(MODE_PRIVATE).getString("applock_pin_hash", "").isEmpty();
+    }
+
+    private boolean isBiometricEnabled() {
+        return getPreferences(MODE_PRIVATE).getBoolean("applock_biometric", false);
     }
 
     private void showAppLockScreen(Runnable onUnlocked) {
-        simpleScreen("Husky Locked", "Enter your local PIN to continue");
+        simpleScreen("Husky Locked", "Enter your 4-digit PIN");
         LinearLayout card = column();
         card.setBackground(shape(WA_INCOMING, 16));
         card.setPadding(dp(18), dp(18), dp(18), dp(18));
         card.addView(label("🔒  App Lock", 18, WHITE, true));
-        card.addView(label("Your PIN is stored only on this phone.", 13, WA_MUTED));
-        EditText pinInput = field("4–6 digit PIN",
-            InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD, 6);
-        card.addView(pinInput);
-        card.addView(space(12));
-        card.addView(waButton("Unlock", true, () -> {
+        card.addView(label("PIN is stored only on this phone.", 13, WA_MUTED));
+        EditText[] pinBoxes = createPinBoxes(card);
+
+        Runnable tryPin = () -> {
             var prefs = getPreferences(MODE_PRIVATE);
             String salt = prefs.getString("applock_pin_salt", "");
             String expected = prefs.getString("applock_pin_hash", "");
-            String actual = sha256Hex(salt + ":" + value(pinInput));
+            String actual = sha256Hex(salt + ":" + readPinBoxes(pinBoxes));
             if (!expected.isEmpty() && MessageDigest.isEqual(
                 expected.getBytes(StandardCharsets.UTF_8), actual.getBytes(StandardCharsets.UTF_8))) {
                 onUnlocked.run();
             } else {
                 status.setVisibility(View.VISIBLE);
                 status.setText("Incorrect PIN.");
-                pinInput.setText("");
+                for (EditText b : pinBoxes) b.setText("");
+                pinBoxes[0].requestFocus();
             }
-        }));
+        };
+
+        pinBoxes[3].addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {
+                if (s != null && s.length() == 1 && readPinBoxes(pinBoxes).length() == 4) tryPin.run();
+            }
+            @Override public void afterTextChanged(Editable s) {}
+        });
+
+        card.addView(space(12));
+        card.addView(waButton("Unlock", true, tryPin));
+        if (isBiometricEnabled()) {
+            card.addView(space(8));
+            card.addView(waButton("Use Fingerprint", false, () -> triggerBiometricUnlock(onUnlocked)));
+            main.post(() -> triggerBiometricUnlock(onUnlocked));
+        }
         root.addView(card);
+        pinBoxes[0].requestFocus();
+    }
+
+    private void triggerBiometricUnlock(Runnable onUnlocked) {
+        try {
+            BiometricPrompt prompt = new BiometricPrompt.Builder(this)
+                .setTitle("Unlock Husky")
+                .setSubtitle("Use your fingerprint to unlock")
+                .setNegativeButton("Use PIN", getMainExecutor(), (d, w) -> {})
+                .build();
+            prompt.authenticate(new CancellationSignal(), getMainExecutor(), new BiometricPrompt.AuthenticationCallback() {
+                @Override public void onAuthenticationSucceeded(BiometricPrompt.AuthenticationResult result) {
+                    main.post(onUnlocked);
+                }
+            });
+        } catch (Exception ignored) {}
+    }
+
+    private void postSystemNotification(String title, String body) {
+        if (!getPreferences(MODE_PRIVATE).getBoolean("notif_enabled", true)) return;
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return;
+        try {
+            NotificationManager nm = getSystemService(NotificationManager.class);
+            if (nm == null) return;
+            String channelId = "husky_messages";
+            NotificationChannel ch = new NotificationChannel(channelId, "Room messages", NotificationManager.IMPORTANCE_HIGH);
+            String saved = getPreferences(MODE_PRIVATE).getString("notif_sound_uri", null);
+            Uri sound = saved == null
+                ? RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+                : (saved.isEmpty() ? null : Uri.parse(saved));
+            if (sound != null) {
+                ch.setSound(sound, new AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build());
+            } else {
+                ch.setSound(null, null);
+            }
+            nm.createNotificationChannel(ch);
+
+            Intent open = new Intent(this, MainActivity.class).setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            PendingIntent pi = PendingIntent.getActivity(this, 0, open, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+            Notification n = new Notification.Builder(this, channelId)
+                .setSmallIcon(R.drawable.ic_husky)
+                .setContentTitle(title)
+                .setContentText(body)
+                .setAutoCancel(true)
+                .setContentIntent(pi)
+                .build();
+            nm.notify((int) (System.currentTimeMillis() & 0x7fffffff), n);
+        } catch (Exception ignored) {}
     }
 
     private static String sha256Hex(String input) {
