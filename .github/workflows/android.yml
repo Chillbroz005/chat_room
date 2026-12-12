@@ -97,12 +97,14 @@ jobs:
             printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$HUSKY_UPLOAD_KEYSTORE"
             gradle --no-daemon :app:assembleRelease "-PhuskyBackendUrl=$HUSKY_BACKEND_URL" \
               "-PhuskyVersionCode=$version_code" "-PhuskyVersionName=$version_name"
-            apk_path="android/app/build/outputs/apk/release/app-release.apk"
+            raw_apk="android/app/build/outputs/apk/release/app-release.apk"
           else
             gradle --no-daemon :app:assembleDebug "-PhuskyBackendUrl=$HUSKY_BACKEND_URL" \
               "-PhuskyVersionCode=$version_code" "-PhuskyVersionName=$version_name"
-            apk_path="android/app/build/outputs/apk/debug/app-debug.apk"
+            raw_apk="android/app/build/outputs/apk/debug/app-debug.apk"
           fi
+          apk_path="android/app/build/outputs/apk/Husky-v${version_name}.apk"
+          cp "$raw_apk" "$apk_path"
           echo "tag=$tag_name" >> "$GITHUB_OUTPUT"
           echo "apk=$apk_path" >> "$GITHUB_OUTPUT"
       - name: Publish GitHub Release

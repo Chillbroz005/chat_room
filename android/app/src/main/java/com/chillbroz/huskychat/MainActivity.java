@@ -56,6 +56,8 @@ import java.io.InputStream;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.SecureRandom;
 import java.text.DateFormat;
 import java.util.Date;
 import java.util.HashMap;
@@ -145,6 +147,8 @@ public final class MainActivity extends Activity {
     private boolean visible;
     private boolean destroyed;
     private boolean showingAccountForm;
+    private boolean appUnlocked;
+    private boolean wasBackgrounded;
     private static final int REQ_RINGTONE = 901;
     private String lastNotifiedMsgKey = "";
     private boolean checkedUpdates;
@@ -169,8 +173,17 @@ public final class MainActivity extends Activity {
         }
         getPreferences(MODE_PRIVATE).edit().remove("adult_18_confirmed").apply();
         handleIncomingIntent(getIntent());
-        openHusky();
-        checkForUpdates(true);
+        if (isAppLockEnabled() && !appUnlocked) {
+            showAppLockScreen(() -> {
+                appUnlocked = true;
+                openHusky();
+                checkForUpdates(true);
+            });
+        } else {
+            appUnlocked = true;
+            openHusky();
+            checkForUpdates(true);
+        }
     }
 
     @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
@@ -214,11 +227,23 @@ public final class MainActivity extends Activity {
     @Override protected void onStart() {
         super.onStart();
         visible = true;
+        if (wasBackgrounded && isAppLockEnabled()) {
+            wasBackgrounded = false;
+            appUnlocked = false;
+            showAppLockScreen(() -> {
+                appUnlocked = true;
+                if (roomId != null) scheduleRefresh();
+                else openHusky();
+            });
+            return;
+        }
+        wasBackgrounded = false;
         scheduleRefresh();
     }
 
     @Override protected void onStop() {
         visible = false;
+        wasBackgrounded = true;
         main.removeCallbacks(refresh);
         super.onStop();
     }
@@ -463,28 +488,31 @@ public final class MainActivity extends Activity {
         titleCol.addView(sub);
         headerRow.addView(titleCol, new LinearLayout.LayoutParams(0, -2, 1));
 
-        headerRow.addView(iconAction("→", "Join room", () -> {
-            if (!busy) showJoinDialog("", false);
-        }));
-        headerRow.addView(iconAction("＋", "Create room", () -> {
-            if (!busy) showCreateRoomDialog();
-        }));
+        TextView joinPill = label("Join", 13, WA_FAB, true);
+        joinPill.setBackground(shape(WA_INCOMING, 14));
+        joinPill.setPadding(dp(12), dp(6), dp(12), dp(6));
+        LinearLayout.LayoutParams jpLp = new LinearLayout.LayoutParams(-2, -2);
+        jpLp.rightMargin = dp(4);
+        joinPill.setOnClickListener(v -> { if (!busy) showJoinDialog("", false); });
+        headerRow.addView(joinPill, jpLp);
         headerRow.addView(overflowAction(anchor -> {
             PopupMenu menu = new PopupMenu(this, anchor);
             menu.getMenu().add(0, 1, 0, "Settings");
             menu.getMenu().add(0, 2, 1, "Refresh rooms");
-            menu.getMenu().add(0, 3, 2, signedInAccount ? "Account" : "Sign in / Sign up");
-            menu.getMenu().add(0, 4, 3, "Check for updates");
-            menu.getMenu().add(0, 5, 4, "Privacy & safety");
-            if (signedInAccount) menu.getMenu().add(0, 6, 5, "Sign out");
+            menu.getMenu().add(0, 3, 2, "Open in browser");
+            menu.getMenu().add(0, 4, 3, signedInAccount ? "Account" : "Sign in / Sign up");
+            menu.getMenu().add(0, 5, 4, "Check for updates");
+            menu.getMenu().add(0, 6, 5, "Privacy & safety");
+            if (signedInAccount) menu.getMenu().add(0, 7, 6, "Sign out");
             menu.setOnMenuItemClickListener(item -> {
                 switch (item.getItemId()) {
                     case 1 -> showSettings();
                     case 2 -> fetchRooms();
-                    case 3 -> { if (signedInAccount) showSettings(); else showAccountOptions(); }
-                    case 4 -> checkForUpdates(false);
-                    case 5 -> showPolicyMenu();
-                    case 6 -> signOut();
+                    case 3 -> openInBrowser(api.host() + "/");
+                    case 4 -> { if (signedInAccount) showSettings(); else showAccountOptions(); }
+                    case 5 -> checkForUpdates(false);
+                    case 6 -> showPolicyMenu();
+                    case 7 -> signOut();
                 }
                 return true;
             });
@@ -835,7 +863,7 @@ public final class MainActivity extends Activity {
         boolean anonymous = !signedInAccount && displayName.isEmpty() && password.isEmpty();
         JSONObject body = json("password", password, "displayName", displayName, "anonymous", anonymous);
         String headerKey = password.isEmpty() ? null : password;
-        run(() -> api.request("POST", "rooms/" + code + "/join", body, headerKey), data -> {
+        runSilent(() -> api.request("POST", "rooms/" + code + "/join", body, headerKey), data -> {
             JSONObject mem = data.optJSONObject("member");
             roomAdminKey = (mem != null && "admin".equals(mem.optString("role")) && headerKey != null) ? headerKey : "";
             enterRoom(data, false);
@@ -872,14 +900,9 @@ public final class MainActivity extends Activity {
         LinearLayout page = column();
         page.setBackgroundColor(WA_WALLPAPER);
 
-        // WhatsApp Dark Chat Top Bar
+        // WhatsApp Dark Chat Top Bar (no back arrow — use system Back or Leave icon)
         LinearLayout topBar = row();
         topBar.setBackgroundColor(WA_TEAL_DARK);
-
-        topBar.addView(iconAction("←", "Back to rooms", () -> {
-            busy = false;
-            leaveRoom(true);
-        }));
 
         String roomName = room.optString("name", roomId);
         TextView avatar = new TextView(this);
@@ -916,16 +939,18 @@ public final class MainActivity extends Activity {
             menu.getMenu().add(0, 2, 1, "People here");
             menu.getMenu().add(0, 3, 2, "Room info & rules");
             menu.getMenu().add(0, 4, 3, "Share invite");
-            if ("admin".equals(myRole)) menu.getMenu().add(0, 5, 4, "Room settings");
-            menu.getMenu().add(0, 6, 5, "Leave room");
+            menu.getMenu().add(0, 5, 4, "Open in browser");
+            if ("admin".equals(myRole)) menu.getMenu().add(0, 6, 5, "Room settings");
+            menu.getMenu().add(0, 7, 6, "Leave room");
             menu.setOnMenuItemClickListener(item -> {
                 switch (item.getItemId()) {
                     case 1 -> showRenameDialog();
                     case 2 -> showMembersDialog();
                     case 3 -> showRoomInfoDialog();
                     case 4 -> shareInvite();
-                    case 5 -> showRoomSettingsDialog();
-                    case 6 -> { busy = false; leaveRoom(true); }
+                    case 5 -> openInBrowser(api.host() + "/?room=" + roomId);
+                    case 6 -> showRoomSettingsDialog();
+                    case 7 -> { busy = false; leaveRoom(true); }
                 }
                 return true;
             });
@@ -1026,8 +1051,11 @@ public final class MainActivity extends Activity {
         pickerDrawer.setVisibility(View.GONE);
         page.addView(pickerDrawer, new LinearLayout.LayoutParams(-1, dp(250)));
 
-        applyEdgeToEdgeInsets(page, topBar, dp(4), dp(8), dp(6), dp(8));
+        applyEdgeToEdgeInsets(page, topBar, dp(10), dp(8), dp(6), dp(8));
         setContentView(page);
+        page.setAlpha(0f);
+        page.setTranslationX(dp(24));
+        page.animate().alpha(1f).translationX(0f).setDuration(170).start();
         page.requestApplyInsets();
 
         if (!pendingSharedText.isEmpty()) {
@@ -1885,12 +1913,82 @@ public final class MainActivity extends Activity {
     }
 
     private void showSettings() {
-        simpleScreen("Settings", signedInAccount ? "@" + username + " · Permanent username" : "Guest session");
-        LinearLayout card = column();
-        card.setBackground(shape(WA_INCOMING, 16));
-        card.setPadding(dp(16), dp(16), dp(16), dp(16));
-        card.addView(label("Manage your Husky account, notifications, updates, and privacy preferences.", 14, WA_MUTED));
-        card.addView(space(10));
+        simpleScreen("Settings", signedInAccount ? "@" + username + " · Permanent username" : "Guest mode");
+        showingAccountForm = true;
+
+        // Profile summary header (WhatsApp-style)
+        LinearLayout profileRow = row();
+        profileRow.setPadding(dp(4), dp(4), dp(4), dp(14));
+        TextView avatar = new TextView(this);
+        String initial = signedInAccount && !username.isEmpty() ? username.substring(0, 1).toUpperCase(Locale.ROOT) : "G";
+        avatar.setText(initial);
+        avatar.setTextSize(22);
+        avatar.setTypeface(Typeface.DEFAULT_BOLD);
+        avatar.setTextColor(WHITE);
+        avatar.setGravity(Gravity.CENTER);
+        avatar.setBackground(shape(WA_TEAL, 26));
+        LinearLayout.LayoutParams avLp = new LinearLayout.LayoutParams(dp(52), dp(52));
+        avLp.rightMargin = dp(14);
+        profileRow.addView(avatar, avLp);
+        LinearLayout pInfo = column();
+        pInfo.addView(label(signedInAccount ? "@" + username : "Guest", 18, WHITE, true));
+        pInfo.addView(label(signedInAccount ? "Signed in across devices" : "Temporary anonymous session", 13, WA_MUTED));
+        profileRow.addView(pInfo, new LinearLayout.LayoutParams(0, -2, 1));
+        root.addView(profileRow);
+
+        View divTop = new View(this);
+        divTop.setBackgroundColor(WA_DIVIDER);
+        root.addView(divTop, new LinearLayout.LayoutParams(-1, dp(1)));
+
+        root.addView(settingsRow("👤", "Account",
+            signedInAccount ? "Sign out of @" + username : "Sign in or create a permanent account",
+            () -> { if (signedInAccount) signOut(); else showAccountOptions(); }));
+
+        String lockSub = isAppLockEnabled() ? "PIN lock enabled (stored on phone only)" : "Set a local PIN to lock Husky";
+        root.addView(settingsRow("🔒", "App Lock & Privacy", lockSub, this::showAppLockAndPrivacyDialog));
+
+        boolean notifOn = getPreferences(MODE_PRIVATE).getBoolean("notif_enabled", true);
+        root.addView(settingsRow("🔔", "Notifications",
+            (notifOn ? "Message alerts on" : "Message alerts muted") + " · Tap to change sound",
+            this::showNotificationsDialog));
+
+        root.addView(settingsRow("🔄", "Updates",
+            "Current v" + BuildConfig.VERSION_NAME + " · Check GitHub releases",
+            () -> checkForUpdates(false)));
+
+        root.addView(settingsRow("🌐", "Open in browser",
+            "Launch Husky web chat in your browser",
+            () -> openInBrowser(api.host() + "/")));
+
+        root.addView(settingsRow("ℹ️", "About Husky",
+            "Version " + BuildConfig.VERSION_NAME + " · Temporary private chats",
+            () -> new AlertDialog.Builder(this).setTitle("Husky")
+                .setMessage("Version " + BuildConfig.VERSION_NAME + "\nTemporary, private group chats.")
+                .setPositiveButton("Close", null).show()));
+
+        root.addView(space(14));
+        root.addView(waButton("Back to chats", true, () -> { if (!busy) showRooms(); }));
+    }
+
+    private LinearLayout settingsRow(String icon, String title, String subtitle, Runnable onClick) {
+        LinearLayout item = row();
+        item.setPadding(dp(4), dp(14), dp(4), dp(14));
+        TextView ic = label(icon, 20, WA_MUTED);
+        ic.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams icLp = new LinearLayout.LayoutParams(dp(40), -2);
+        icLp.rightMargin = dp(10);
+        item.addView(ic, icLp);
+        LinearLayout textCol = column();
+        textCol.addView(label(title, 16, WA_INK, true));
+        textCol.addView(label(subtitle, 13, WA_MUTED));
+        item.addView(textCol, new LinearLayout.LayoutParams(0, -2, 1));
+        item.setOnClickListener(v -> onClick.run());
+        return item;
+    }
+
+    private void showNotificationsDialog() {
+        LinearLayout box = column();
+        box.setPadding(dp(18), dp(10), dp(18), dp(6));
         CheckBox notifToggle = new CheckBox(this);
         notifToggle.setText("Message notification alerts");
         notifToggle.setTextColor(WA_INK);
@@ -1899,24 +1997,127 @@ public final class MainActivity extends Activity {
             getPreferences(MODE_PRIVATE).edit().putBoolean("notif_enabled", checked).apply();
             toast(checked ? "Message notifications enabled." : "Message notifications muted.");
         });
-        card.addView(notifToggle);
-        card.addView(space(6));
-        card.addView(waButton("Notification sound", false, this::pickNotificationSound));
-        card.addView(space(8));
-        card.addView(waButton("Check for updates", false, () -> checkForUpdates(false)));
-        card.addView(space(8));
-        card.addView(waButton("Privacy & safety", false, this::showPolicyMenu));
-        card.addView(space(8));
-        card.addView(waButton("About Husky", false, () ->
-            new AlertDialog.Builder(this).setTitle("Husky")
-                .setMessage("Version " + BuildConfig.VERSION_NAME).setPositiveButton("Close", null).show()));
-        if (signedInAccount) {
-            card.addView(space(8));
-            card.addView(waButton("Sign out", false, this::signOut));
+        box.addView(notifToggle);
+        box.addView(space(8));
+        box.addView(waButton("Select notification sound", false, this::pickNotificationSound));
+        new AlertDialog.Builder(this)
+            .setTitle("Notifications")
+            .setView(box)
+            .setPositiveButton("Done", (d, w) -> showSettings())
+            .show();
+    }
+
+    private void showAppLockAndPrivacyDialog() {
+        LinearLayout box = column();
+        box.setPadding(dp(18), dp(10), dp(18), dp(6));
+        boolean enabled = isAppLockEnabled();
+        box.addView(waButton(enabled ? "Change App Lock PIN" : "Enable App Lock PIN", true, this::showAppLockSetupDialog));
+        if (enabled) {
+            box.addView(space(8));
+            box.addView(waButton("Disable App Lock", false, () -> {
+                getPreferences(MODE_PRIVATE).edit()
+                    .remove("applock_pin_hash").remove("applock_pin_salt").apply();
+                toast("App Lock disabled.");
+                showSettings();
+            }));
         }
-        card.addView(space(8));
-        card.addView(waButton("Back to chats", true, () -> { if (!busy) showRooms(); }));
+        box.addView(space(8));
+        box.addView(waButton("Privacy & safety policies", false, this::showPolicyMenu));
+        new AlertDialog.Builder(this)
+            .setTitle("App Lock & Privacy")
+            .setView(box)
+            .setNegativeButton("Close", null)
+            .show();
+    }
+
+    private void showAppLockSetupDialog() {
+        LinearLayout box = column();
+        box.setPadding(dp(18), dp(8), dp(18), dp(4));
+        EditText pinField = field("Enter 4–6 digit PIN (stored on phone only)",
+            InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD, 6);
+        EditText confirmField = field("Confirm PIN",
+            InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD, 6);
+        box.addView(pinField);
+        box.addView(confirmField);
+        new AlertDialog.Builder(this)
+            .setTitle("Set App Lock PIN")
+            .setView(box)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Save PIN", (d, w) -> {
+                String p1 = value(pinField);
+                String p2 = value(confirmField);
+                if (p1.length() < 4 || !p1.equals(p2)) {
+                    toast("PINs must match and be 4–6 digits.");
+                    return;
+                }
+                byte[] saltBytes = new byte[16];
+                new SecureRandom().nextBytes(saltBytes);
+                String salt = bytesToHex(saltBytes);
+                String hash = sha256Hex(salt + ":" + p1);
+                getPreferences(MODE_PRIVATE).edit()
+                    .putString("applock_pin_salt", salt)
+                    .putString("applock_pin_hash", hash)
+                    .apply();
+                toast("App Lock enabled.");
+                showSettings();
+            })
+            .show();
+    }
+
+    private boolean isAppLockEnabled() {
+        var prefs = getPreferences(MODE_PRIVATE);
+        return !prefs.getString("applock_pin_hash", "").isEmpty();
+    }
+
+    private void showAppLockScreen(Runnable onUnlocked) {
+        simpleScreen("Husky Locked", "Enter your local PIN to continue");
+        LinearLayout card = column();
+        card.setBackground(shape(WA_INCOMING, 16));
+        card.setPadding(dp(18), dp(18), dp(18), dp(18));
+        card.addView(label("🔒  App Lock", 18, WHITE, true));
+        card.addView(label("Your PIN is stored only on this phone.", 13, WA_MUTED));
+        EditText pinInput = field("4–6 digit PIN",
+            InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD, 6);
+        card.addView(pinInput);
+        card.addView(space(12));
+        card.addView(waButton("Unlock", true, () -> {
+            var prefs = getPreferences(MODE_PRIVATE);
+            String salt = prefs.getString("applock_pin_salt", "");
+            String expected = prefs.getString("applock_pin_hash", "");
+            String actual = sha256Hex(salt + ":" + value(pinInput));
+            if (!expected.isEmpty() && MessageDigest.isEqual(
+                expected.getBytes(StandardCharsets.UTF_8), actual.getBytes(StandardCharsets.UTF_8))) {
+                onUnlocked.run();
+            } else {
+                status.setVisibility(View.VISIBLE);
+                status.setText("Incorrect PIN.");
+                pinInput.setText("");
+            }
+        }));
         root.addView(card);
+    }
+
+    private static String sha256Hex(String input) {
+        try {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            return bytesToHex(md.digest(input.getBytes(StandardCharsets.UTF_8)));
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    private static String bytesToHex(byte[] bytes) {
+        StringBuilder sb = new StringBuilder(bytes.length * 2);
+        for (byte b : bytes) sb.append(String.format(Locale.ROOT, "%02x", b));
+        return sb.toString();
+    }
+
+    private void openInBrowser(String url) {
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+        } catch (ActivityNotFoundException e) {
+            toast("No browser available.");
+        }
     }
 
     private void pickNotificationSound() {
@@ -2341,11 +2542,19 @@ public final class MainActivity extends Activity {
 
     private interface Request { JSONObject execute() throws Exception; }
 
+    private void runSilent(Request request, Consumer<JSONObject> success, Consumer<Exception> failure) {
+        runInternal(request, success, failure, false);
+    }
+
     private void run(Request request, Consumer<JSONObject> success, Consumer<Exception> failure) {
+        runInternal(request, success, failure, true);
+    }
+
+    private void runInternal(Request request, Consumer<JSONObject> success, Consumer<Exception> failure, boolean showWorking) {
         if (busy || destroyed) return;
         int version = viewVersion;
         busy = true;
-        if (status != null) {
+        if (showWorking && status != null) {
             status.setVisibility(View.VISIBLE);
             status.setText("Working…");
         }
